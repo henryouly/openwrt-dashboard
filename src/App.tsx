@@ -1,0 +1,154 @@
+import { useCallback, useEffect, useState } from 'react';
+import { LoginPage } from './components/LoginPage';
+import { NavRoute, Shell } from './components/Shell';
+import { useRouterData } from './hooks/useRouterData';
+import { ClientsPage } from './pages/ClientsPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { LogsPage } from './pages/LogsPage';
+import { NetworkPage } from './pages/NetworkPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { TopologyPage } from './pages/TopologyPage';
+import { WifiPage } from './pages/WifiPage';
+import { UbusMode } from './types/ubus';
+
+const VALID_ROUTES: NavRoute[] = [
+  'dashboard',
+  'topology',
+  'clients',
+  'wifi',
+  'network',
+  'logs',
+  'settings',
+];
+
+function readRouteFromHash(): NavRoute {
+  const cleaned = window.location.hash.replace(/^#\/?/, '').split('/')[0];
+  if (VALID_ROUTES.includes(cleaned as NavRoute)) {
+    return cleaned as NavRoute;
+  }
+  return 'dashboard';
+}
+
+export function App() {
+  const data = useRouterData();
+  const [route, setRoute] = useState<NavRoute>(() => readRouteFromHash());
+  const [clientFilter, setClientFilter] = useState<'all' | 'wifi' | 'wired'>(
+    'all',
+  );
+
+  useEffect(() => {
+    const onHashChange = () => setRoute(readRouteFromHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const navigate = useCallback(
+    (nextRoute: NavRoute, nextClientFilter?: 'all' | 'wifi' | 'wired') => {
+      if (nextClientFilter) {
+        setClientFilter(nextClientFilter);
+      }
+      setRoute(nextRoute);
+      window.location.hash = nextRoute === 'dashboard' ? '#/' : `#/${nextRoute}`;
+    },
+    [],
+  );
+
+  const handleSwitchMode = useCallback(
+    (nextMode: UbusMode) => {
+      if (nextMode === 'mock') {
+        void data.connect({
+          mode: 'mock',
+          endpoint: data.endpoint,
+          username: 'root',
+          password: '',
+        });
+      } else {
+        void data.disconnect();
+      }
+    },
+    [data],
+  );
+
+  if (
+    data.connectionState === 'disconnected' ||
+    (data.connectionState === 'connecting' && !data.board)
+  ) {
+    return (
+      <LoginPage
+        defaultEndpoint={data.endpoint}
+        defaultUsername={data.username}
+        busy={data.connectionState === 'connecting'}
+        error={data.error}
+        onConnect={data.connect}
+      />
+    );
+  }
+
+  const alertCount = data.events.filter(
+    (e) => e.severity === 'warn' || e.severity === 'bad',
+  ).length;
+
+  return (
+    <Shell
+      route={route}
+      onNavigate={navigate}
+      mode={data.mode}
+      username={data.username}
+      connectionState={data.connectionState}
+      board={data.board}
+      wan={data.wan}
+      clients={data.clients}
+      alertCount={alertCount}
+      pollIntervalMs={data.pollIntervalMs}
+      isPollingPaused={data.isPollingPaused}
+      onPollIntervalChange={data.setPollIntervalMs}
+      onTogglePause={data.togglePollingPaused}
+      onSwitchMode={handleSwitchMode}
+      onLogout={() => void data.disconnect()}
+    >
+      {data.statusMessage && (
+        <div
+          className="banner banner-info"
+          role="status"
+          style={{ maxWidth: 1280, margin: '0 auto 14px' }}
+        >
+          {data.statusMessage}
+        </div>
+      )}
+
+      {data.error && (
+        <div
+          className="banner banner-bad"
+          role="alert"
+          style={{ maxWidth: 1280, margin: '0 auto 14px' }}
+        >
+          {data.error}
+        </div>
+      )}
+
+      {route === 'dashboard' && (
+        <DashboardPage data={data} onNavigate={navigate} />
+      )}
+      {route === 'topology' && (
+        <TopologyPage data={data} onNavigate={navigate} />
+      )}
+      {route === 'clients' && (
+        <ClientsPage
+          clients={data.clients}
+          filter={clientFilter}
+          onFilterChange={setClientFilter}
+        />
+      )}
+      {route === 'wifi' && <WifiPage wifi={data.wifi} />}
+      {route === 'network' && (
+        <NetworkPage interfaces={data.interfaces} devices={data.devices} />
+      )}
+      {route === 'logs' && (
+        <LogsPage events={data.events} onRefresh={data.refreshNow} />
+      )}
+      {route === 'settings' && <SettingsPage data={data} />}
+    </Shell>
+  );
+}
+
+export default App;

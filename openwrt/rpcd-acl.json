@@ -1,0 +1,24 @@
+{
+  "openwrt-dashboard": {
+    "description": "Grant dashboard telemetry and reboot permissions for OpenWRT Dashboard",
+    "read": {
+      "ubus": {
+        "system": ["board", "info"],
+        "network.interface": ["dump"],
+        "network.device": ["status"],
+        "luci-rpc": ["getDHCPLeases", "getHostHints"],
+        "iwinfo": ["devices", "info", "assoclist"],
+        "file": ["read", "exec"]
+      },
+      "file": {
+        "/proc/stat": ["read"],
+        "/sbin/logread": ["exec"]
+      }
+    },
+    "write": {
+      "ubus": {
+        "system": ["reboot"]
+      }
+    }
+  }
+}
