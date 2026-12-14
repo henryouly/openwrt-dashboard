@@ -26,6 +26,15 @@ import {
 } from '../types/ubus';
 import { loadSavedAps, normalizeApUbusUrl, saveAps } from '../utils/apStorage';
 import { decodeUbusLoad, frequencyToBand } from '../utils/format';
+import {
+  clearApSessions,
+  clearGatewaySession,
+  loadApSessions,
+  loadGatewaySession,
+  removeApSession,
+  saveApSession,
+  saveGatewaySession,
+} from '../utils/sessionStorage';
 
 const MAX_HISTORY_SAMPLES = 36;
 
@@ -359,6 +368,7 @@ export function useRouterData(): UseRouterDataResult {
         const isAuth = err instanceof UbusError && err.isAuthError;
         if (isAuth) {
           apClientsRef.current.delete(ap.config.id);
+          removeApSession(ap.config.id);
         }
         return {
           ...ap,
@@ -512,6 +522,7 @@ export function useRouterData(): UseRouterDataResult {
         if (err instanceof UbusError && err.isAuthError) {
           const wasRebooting = rebootingRef.current;
           rebootingRef.current = false;
+          clearGatewaySession();
           setConnectionState('disconnected');
           setError(
             wasRebooting
@@ -552,17 +563,40 @@ export function useRouterData(): UseRouterDataResult {
       const client = createUbusClient(params.mode, params.endpoint);
 
       try {
-        await client.login(params.username, params.password);
+        const session = await client.login(params.username, params.password);
         clientRef.current = client;
+        if (params.mode === 'live') {
+          saveGatewaySession({
+            mode: 'live',
+            endpoint: params.endpoint,
+            username: params.username,
+            sessionId: session.ubus_rpc_session,
+          });
+        } else {
+          clearGatewaySession();
+        }
         setHistory([]);
         setCpuPercent(null);
         setLatestRxBytesPerSec(0);
         setLatestTxBytesPerSec(0);
-        setAps(
-          params.mode === 'mock'
-            ? [createMockSecondaryAp()]
-            : initialLiveAps(),
-        );
+        if (params.mode === 'mock') {
+          setAps([createMockSecondaryAp()]);
+        } else {
+          // Restore any saved APs and their active session tokens if still present
+          const savedApSessions = loadApSessions();
+          const restoredAps = initialLiveAps().map((ap) => {
+            const sid = savedApSessions[ap.config.id];
+            if (sid) {
+              const apClient = createApUbusClient(ap.config);
+              apClient.restoreSession(sid);
+              apClientsRef.current.set(ap.config.id, apClient);
+              return { ...ap, status: 'connecting' as const };
+            }
+            return ap;
+          });
+          apsRef.current = restoredAps;
+          setAps(restoredAps);
+        }
         setConnectionState('connected');
         await fetchAll(true);
       } catch (err) {
@@ -584,6 +618,8 @@ export function useRouterData(): UseRouterDataResult {
     rebootingRef.current = false;
     prevCpuSnapshotRef.current = null;
     prevWanCountersRef.current = null;
+    clearGatewaySession();
+    clearApSessions();
     if (clientRef.current) {
       await clientRef.current.logout();
       clientRef.current = null;
@@ -634,8 +670,9 @@ export function useRouterData(): UseRouterDataResult {
       }
 
       const apClient = createApUbusClient(config);
-      await apClient.login(config.username, params.password);
+      const apSession = await apClient.login(config.username, params.password);
       apClientsRef.current.set(config.id, apClient);
+      saveApSession(config.id, apSession.ubus_rpc_session);
 
       const saved = [...loadSavedAps(), config];
       saveAps(saved);
@@ -680,8 +717,9 @@ export function useRouterData(): UseRouterDataResult {
 
       const apClient = createApUbusClient(target.config);
       try {
-        await apClient.login(target.config.username, password);
+        const apSession = await apClient.login(target.config.username, password);
         apClientsRef.current.set(apId, apClient);
+        saveApSession(apId, apSession.ubus_rpc_session);
         const hydrated = await pollSingleAp(target, true);
         setAps((prev) =>
           prev.map((ap) => (ap.config.id === apId ? hydrated : ap)),
@@ -710,6 +748,7 @@ export function useRouterData(): UseRouterDataResult {
       await existing.logout();
       apClientsRef.current.delete(apId);
     }
+    removeApSession(apId);
     setAps((prev) =>
       prev.map((ap) =>
         ap.config.id === apId
@@ -726,6 +765,7 @@ export function useRouterData(): UseRouterDataResult {
         await existing.logout();
         apClientsRef.current.delete(apId);
       }
+      removeApSession(apId);
       if (mode === 'live') {
         saveAps(loadSavedAps().filter((a) => a.id !== apId));
       }
@@ -740,6 +780,7 @@ export function useRouterData(): UseRouterDataResult {
       await apClient.reboot();
       apClientsRef.current.delete(apId);
     }
+    removeApSession(apId);
     setAps((prev) =>
       prev.map((ap) =>
         ap.config.id === apId
@@ -789,6 +830,34 @@ export function useRouterData(): UseRouterDataResult {
   }, []);
 
   useEffect(() => {
+    const savedGw = loadGatewaySession();
+    if (savedGw && savedGw.mode === 'live') {
+      const client = new HttpUbusClient(savedGw.endpoint);
+      client.restoreSession(savedGw.sessionId);
+      clientRef.current = client;
+
+      const savedApSessions = loadApSessions();
+      const restoredAps = initialLiveAps().map((ap) => {
+        const sid = savedApSessions[ap.config.id];
+        if (sid) {
+          const apClient = createApUbusClient(ap.config);
+          apClient.restoreSession(sid);
+          apClientsRef.current.set(ap.config.id, apClient);
+          return { ...ap, status: 'connecting' as const };
+        }
+        return ap;
+      });
+
+      apsRef.current = restoredAps;
+      setMode('live');
+      setEndpoint(savedGw.endpoint);
+      setUsername(savedGw.username);
+      setAps(restoredAps);
+      setConnectionState('connected');
+      void fetchAll(true);
+      return;
+    }
+
     if (defaults.mode === 'mock') {
       void connect({
         mode: 'mock',
@@ -797,7 +866,7 @@ export function useRouterData(): UseRouterDataResult {
         password: '',
       });
     }
-  }, [connect, defaults.endpoint, defaults.mode]);
+  }, [connect, defaults.endpoint, defaults.mode, fetchAll]);
 
   useEffect(() => {
     const shouldPoll =

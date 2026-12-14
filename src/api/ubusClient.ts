@@ -131,6 +131,14 @@ export class HttpUbusClient implements UbusClient {
     return this.sessionId !== null;
   }
 
+  getSessionId(): string | null {
+    return this.sessionId;
+  }
+
+  restoreSession(sessionId: string): void {
+    this.sessionId = sessionId;
+  }
+
   async login(username: string, password: string): Promise<UbusSession> {
     const session = await this.call<UbusSession>(
       'session',
