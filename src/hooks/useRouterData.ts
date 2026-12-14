@@ -131,8 +131,13 @@ function buildClientsList(
   leases: DhcpLeasesResponse,
   hints: HostHintsMap,
   wifi: WifiInterfaceSnapshot[],
+  devices: NetworkDeviceStatusMap,
 ): ClientDevice[] {
   const byMac = new Map<string, ClientDevice>();
+  const routerMacs = new Set<string>();
+  for (const dev of Object.values(devices)) {
+    if (dev.macaddr) routerMacs.add(dev.macaddr.toUpperCase());
+  }
 
   // 1. Seed from wireless stations first (known live Wi-Fi clients)
   for (const radio of wifi) {
@@ -140,6 +145,7 @@ function buildClientsList(
     const ssid = radio.info.ssid || radio.device;
     for (const sta of radio.stations) {
       const mac = sta.mac.toUpperCase();
+      if (routerMacs.has(mac)) continue;
       byMac.set(mac, {
         mac,
         name: mac,
@@ -158,6 +164,7 @@ function buildClientsList(
   // 2. Merge DHCP leases
   for (const lease of leases.dhcp_leases ?? []) {
     const mac = lease.macaddr.toUpperCase();
+    if (routerMacs.has(mac)) continue;
     const existing = byMac.get(mac);
     const hostname = lease.hostname && lease.hostname !== '*' ? lease.hostname : undefined;
     if (existing) {
@@ -179,6 +186,7 @@ function buildClientsList(
   // 3. Enrich with host hints
   for (const [rawMac, hint] of Object.entries(hints)) {
     const mac = rawMac.toUpperCase();
+    if (routerMacs.has(mac)) continue;
     const existing = byMac.get(mac);
     const ip = hint.ipaddrs?.[0];
     const ipv6 = hint.ip6addrs?.[0];
@@ -331,6 +339,7 @@ export function useRouterData(): UseRouterDataResult {
         leasesResult,
         hintsResult,
         wifiResult,
+        devsResult,
       );
       const memoryUsedPercent = computeMemoryUsedPercent(infoResult);
       const load1m = decodeUbusLoad(infoResult.load[0]);

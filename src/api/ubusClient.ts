@@ -172,9 +172,13 @@ export class HttpUbusClient implements UbusClient {
 
   async readCpuStat(): Promise<ProcStatCpuSnapshot | null> {
     try {
-      const response = await this.call<{ data?: string }>('file', 'read', {
-        path: '/proc/stat',
-      });
+      const response = await this.call<{ data?: string }>(
+        'file',
+        'read',
+        { path: '/proc/stat' },
+        undefined,
+        true,
+      );
       if (!response?.data) {
         return null;
       }
@@ -190,6 +194,8 @@ export class HttpUbusClient implements UbusClient {
         'network.interface',
         'dump',
         {},
+        undefined,
+        true,
       );
       return Array.isArray(res?.interface) ? res.interface : [];
     } catch {
@@ -203,6 +209,8 @@ export class HttpUbusClient implements UbusClient {
         'network.device',
         'status',
         {},
+        undefined,
+        true,
       );
       return res ?? {};
     } catch {
@@ -216,6 +224,8 @@ export class HttpUbusClient implements UbusClient {
         'luci-rpc',
         'getDHCPLeases',
         {},
+        undefined,
+        true,
       );
       return res ?? { dhcp_leases: [] };
     } catch {
@@ -225,7 +235,13 @@ export class HttpUbusClient implements UbusClient {
 
   async getHostHints(): Promise<HostHintsMap> {
     try {
-      const res = await this.call<HostHintsMap>('luci-rpc', 'getHostHints', {});
+      const res = await this.call<HostHintsMap>(
+        'luci-rpc',
+        'getHostHints',
+        {},
+        undefined,
+        true,
+      );
       return res ?? {};
     } catch {
       return {};
@@ -233,51 +249,218 @@ export class HttpUbusClient implements UbusClient {
   }
 
   async getWifiSnapshots(): Promise<WifiInterfaceSnapshot[]> {
-    try {
-      const devRes = await this.call<{ devices?: string[] }>(
-        'iwinfo',
-        'devices',
-        {},
-      );
-      const devices = Array.isArray(devRes?.devices) ? devRes.devices : [];
-      if (devices.length === 0) {
-        return [];
+    interface WirelessStatusRadio {
+      up?: boolean;
+      config?: { band?: string; channel?: string | number };
+      interfaces?: Array<{
+        ifname?: string;
+        config?: { mode?: string; ssid?: string; encryption?: string };
+        iwinfo?: WifiRadioInfo;
+      }>;
+    }
+
+    const deviceMeta = new Map<
+      string,
+      {
+        ssid?: string;
+        channel?: number;
+        frequency?: number;
+        encryption?: string;
+        embeddedInfo?: WifiRadioInfo;
       }
+    >();
 
-      const snapshots = await Promise.all(
-        devices.map(async (device): Promise<WifiInterfaceSnapshot | null> => {
-          try {
-            const [info, assoc] = await Promise.all([
-              this.call<WifiRadioInfo>('iwinfo', 'info', { device }),
-              this.call<{ results?: WifiStationEntry[] }>('iwinfo', 'assoclist', {
-                device,
-              }).catch(() => ({ results: [] })),
-            ]);
-            return {
-              device,
-              info: { ...info, device },
-              stations: Array.isArray(assoc?.results) ? assoc.results : [],
-            };
-          } catch {
-            return null;
-          }
-        }),
-      );
+    const ingestRadioMap = (map: Record<string, WirelessStatusRadio> | null) => {
+      if (!map || typeof map !== 'object') return;
+      for (const radio of Object.values(map)) {
+        const band = radio?.config?.band;
+        const rawChan = Number(radio?.config?.channel);
+        const channel =
+          Number.isFinite(rawChan) && rawChan > 0 ? rawChan : undefined;
+        const fallbackFreq =
+          band === '6g'
+            ? 6000
+            : band === '5g'
+              ? 5180
+              : band === '2g'
+                ? 2437
+                : undefined;
 
-      return snapshots.filter(
-        (item): item is WifiInterfaceSnapshot => item !== null,
-      );
-    } catch {
+        for (const iface of radio?.interfaces ?? []) {
+          if (!iface?.ifname) continue;
+          const prev = deviceMeta.get(iface.ifname);
+          deviceMeta.set(iface.ifname, {
+            ssid: iface.config?.ssid ?? prev?.ssid,
+            channel: channel ?? prev?.channel,
+            frequency: fallbackFreq ?? prev?.frequency,
+            encryption: iface.config?.encryption ?? prev?.encryption,
+            embeddedInfo: iface.iwinfo ?? prev?.embeddedInfo,
+          });
+        }
+      }
+    };
+
+    // 1. Discover wireless interfaces via `luci-rpc.getWirelessDevices` first (allowed by stock LuCI ACLs).
+    const luciWifiRes = await this.call<Record<string, WirelessStatusRadio>>(
+      'luci-rpc',
+      'getWirelessDevices',
+      {},
+      undefined,
+      true,
+    ).catch(() => null);
+    ingestRadioMap(luciWifiRes);
+
+    // Fallback to `iwinfo.devices` / `network.wireless.status` only if `luci-rpc` returned nothing.
+    if (deviceMeta.size === 0) {
+      const [iwRes, netWifiRes] = await Promise.all([
+        this.call<{ devices?: string[] }>(
+          'iwinfo',
+          'devices',
+          {},
+          undefined,
+          true,
+        ).catch(() => null),
+        this.call<Record<string, WirelessStatusRadio>>(
+          'network.wireless',
+          'status',
+          {},
+          undefined,
+          true,
+        ).catch(() => null),
+      ]);
+
+      if (Array.isArray(iwRes?.devices)) {
+        for (const dev of iwRes.devices) {
+          if (dev) deviceMeta.set(dev, {});
+        }
+      }
+      ingestRadioMap(netWifiRes);
+    }
+
+    const devices = Array.from(deviceMeta.keys());
+    if (devices.length === 0) {
       return [];
     }
+
+    // 2. For each interface, fetch `iwinfo.assoclist` (allowed by stock LuCI ACLs),
+    //    falling back to `hostapd.<ifname>.get_clients` only if `iwinfo.assoclist` fails.
+    const snapshots = await Promise.all(
+      devices.map(async (device): Promise<WifiInterfaceSnapshot | null> => {
+        const meta = deviceMeta.get(device) ?? {};
+        const [iwInfo, iwAssoc] = await Promise.all([
+          meta.embeddedInfo
+            ? Promise.resolve(meta.embeddedInfo)
+            : this.call<WifiRadioInfo>(
+                'iwinfo',
+                'info',
+                { device },
+                undefined,
+                true,
+              ).catch(() => null),
+          this.call<{ results?: WifiStationEntry[] }>(
+            'iwinfo',
+            'assoclist',
+            { device },
+            undefined,
+            true,
+          ).catch(() => null),
+        ]);
+
+        const hostapdClients =
+          iwAssoc === null
+            ? await this.call<{
+                freq?: number;
+                clients?: Record<
+                  string,
+                  {
+                    auth?: boolean;
+                    assoc?: boolean;
+                    authorized?: boolean;
+                    signal?: number;
+                  }
+                >;
+              }>(`hostapd.${device}`, 'get_clients', {}, undefined, true).catch(
+                () => null,
+              )
+            : null;
+
+        if (!iwInfo && !hostapdClients && !meta.ssid) {
+          return null;
+        }
+
+        const stationsByMac = new Map<string, WifiStationEntry>();
+
+        for (const st of iwAssoc?.results ?? []) {
+          if (!st?.mac) continue;
+          stationsByMac.set(st.mac.toUpperCase(), {
+            ...st,
+            mac: st.mac.toUpperCase(),
+          });
+        }
+
+        if (hostapdClients?.clients) {
+          for (const [rawMac, st] of Object.entries(hostapdClients.clients)) {
+            if (st?.assoc === false && st?.authorized === false) continue;
+            const mac = rawMac.toUpperCase();
+            const existing = stationsByMac.get(mac);
+            if (existing) {
+              if (existing.signal == null && typeof st?.signal === 'number') {
+                existing.signal = st.signal;
+              }
+            } else {
+              stationsByMac.set(mac, {
+                mac,
+                signal: typeof st?.signal === 'number' ? st.signal : undefined,
+              });
+            }
+          }
+        }
+
+        const info: WifiRadioInfo = {
+          device,
+          ssid: iwInfo?.ssid ?? meta.ssid,
+          bssid: iwInfo?.bssid,
+          mode: iwInfo?.mode ?? 'Master',
+          channel: iwInfo?.channel ?? meta.channel,
+          frequency: iwInfo?.frequency ?? hostapdClients?.freq ?? meta.frequency,
+          txpower: iwInfo?.txpower,
+          noise: iwInfo?.noise,
+          bitrate: iwInfo?.bitrate,
+          encryption:
+            iwInfo?.encryption ??
+            (meta.encryption
+              ? {
+                  enabled: meta.encryption !== 'none',
+                  description: meta.encryption,
+                }
+              : undefined),
+        };
+
+        return {
+          device,
+          info,
+          stations: Array.from(stationsByMac.values()),
+        };
+      }),
+    );
+
+    return snapshots.filter(
+      (item): item is WifiInterfaceSnapshot => item !== null,
+    );
   }
 
   async getRecentEvents(): Promise<ActivityEvent[]> {
     try {
-      const res = await this.call<{ stdout?: string }>('file', 'exec', {
-        command: '/sbin/logread',
-        params: ['-l', '25'],
-      });
+      const res = await this.call<{ stdout?: string }>(
+        'file',
+        'exec',
+        {
+          command: '/sbin/logread',
+          params: ['-l', '25'],
+        },
+        undefined,
+        true,
+      );
       if (!res?.stdout) {
         return [];
       }
@@ -302,6 +485,7 @@ export class HttpUbusClient implements UbusClient {
     method: string,
     params: Record<string, unknown> = {},
     sessionOverride?: string,
+    optional = false,
   ): Promise<T> {
     const sid = sessionOverride ?? this.sessionId;
     if (!sid) {
@@ -352,7 +536,7 @@ export class HttpUbusClient implements UbusClient {
 
     if (data.error) {
       const isAuthError = data.error.code === -32002;
-      if (isAuthError && !sessionOverride) {
+      if (isAuthError && !sessionOverride && !optional) {
         this.sessionId = null;
       }
       throw new UbusError(

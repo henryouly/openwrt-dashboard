@@ -6,7 +6,9 @@
         "system": ["board", "info"],
         "network.interface": ["dump"],
         "network.device": ["status"],
-        "luci-rpc": ["getDHCPLeases", "getHostHints"],
+        "network.wireless": ["status"],
+        "hostapd.*": ["get_clients"],
+        "luci-rpc": ["getDHCPLeases", "getHostHints", "getWirelessDevices"],
         "iwinfo": ["devices", "info", "assoclist"],
         "file": ["read", "exec"]
       },
