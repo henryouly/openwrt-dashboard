@@ -3,6 +3,7 @@ import { ConnectionState, WanSummary } from '../hooks/useRouterData';
 import { ClientDevice, SystemBoardInfo, UbusMode } from '../types/ubus';
 import { applyTheme, getSavedTheme, ThemePreference } from '../utils/theme';
 import {
+  IconAccessPoint,
   IconBell,
   IconClients,
   IconDashboard,
@@ -19,6 +20,7 @@ import {
 export type NavRoute =
   | 'dashboard'
   | 'topology'
+  | 'devices'
   | 'clients'
   | 'wifi'
   | 'network'
@@ -51,6 +53,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'dashboard', label: 'Dashboard', icon: IconDashboard },
   { id: 'topology', label: 'Topology', icon: IconTopology },
+  { id: 'devices', label: 'Devices', icon: IconAccessPoint },
   { id: 'clients', label: 'Client Devices', icon: IconClients },
   { id: 'wifi', label: 'WiFi', icon: IconWifi },
   { id: 'network', label: 'Network & Ports', icon: IconEthernet },

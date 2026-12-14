@@ -187,3 +187,15 @@ export function IconShield({ size = 16, className }: IconProps) {
     </svg>
   );
 }
+
+export function IconAccessPoint({ size = 18, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <ellipse cx="12" cy="15.5" rx="8.5" ry="3.5" />
+      <path d="M3.5 15.5v2c0 1.9 3.8 3.5 8.5 3.5s8.5-1.6 8.5-3.5v-2" />
+      <path d="M8.5 9.5a5 5 0 0 1 7 0" />
+      <path d="M5.5 6.5a9.5 9.5 0 0 1 13 0" />
+      <circle cx="12" cy="15.5" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}

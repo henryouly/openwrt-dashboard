@@ -210,6 +210,32 @@ export interface WifiInterfaceSnapshot {
   device: string;
   info: WifiRadioInfo;
   stations: WifiStationEntry[];
+  apId?: string;
+  apName?: string;
+}
+
+export interface ManagedApConfig {
+  id: string;
+  name: string;
+  url: string;
+  username: string;
+  useDevProxy: boolean;
+}
+
+export type ApConnectionStatus =
+  | 'disconnected'
+  | 'connecting'
+  | 'online'
+  | 'error';
+
+export interface ManagedApRuntime {
+  config: ManagedApConfig;
+  status: ApConnectionStatus;
+  error: string | null;
+  board: SystemBoardInfo | null;
+  info: SystemInfo | null;
+  wifi: WifiInterfaceSnapshot[];
+  lastUpdatedAt: number | null;
 }
 
 export interface ClientDevice {
@@ -220,6 +246,8 @@ export interface ClientDevice {
   connection: 'wifi' | 'wired';
   ssid?: string;
   band?: string;
+  apId?: string;
+  apName?: string;
   signalDbm?: number;
   rxRateMbps?: number;
   txRateMbps?: number;

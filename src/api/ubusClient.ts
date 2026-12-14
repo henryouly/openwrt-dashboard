@@ -118,11 +118,13 @@ export class HttpUbusClient implements UbusClient {
   readonly mode: UbusMode = 'live';
   readonly endpoint: string;
 
+  private readonly extraHeaders: Record<string, string>;
   private sessionId: string | null = null;
   private requestId = 1;
 
-  constructor(endpoint: string) {
+  constructor(endpoint: string, extraHeaders: Record<string, string> = {}) {
     this.endpoint = endpoint.trim() || '/ubus';
+    this.extraHeaders = extraHeaders;
   }
 
   isAuthenticated(): boolean {
@@ -507,6 +509,7 @@ export class HttpUbusClient implements UbusClient {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...this.extraHeaders,
         },
         body: JSON.stringify(payload),
       });

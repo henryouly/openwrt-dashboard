@@ -35,7 +35,8 @@ export function ClientsPage({
         client.name.toLowerCase().includes(q) ||
         client.ip.toLowerCase().includes(q) ||
         client.mac.toLowerCase().includes(q) ||
-        (client.ssid?.toLowerCase().includes(q) ?? false)
+        (client.ssid?.toLowerCase().includes(q) ?? false) ||
+        (client.apName?.toLowerCase().includes(q) ?? false)
       );
     });
   }, [clients, filter, query]);
@@ -123,7 +124,7 @@ export function ClientsPage({
                           <IconEthernet size={12} />
                         )}
                         {client.connection === 'wifi'
-                          ? `${client.ssid ?? 'WiFi'} · ${client.band ?? ''}`
+                          ? `${client.ssid ?? 'WiFi'} · ${client.band ?? ''}${client.apName ? ` · ${client.apName}` : ''}`
                           : 'Wired'}
                       </span>
                     </td>

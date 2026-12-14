@@ -1,4 +1,5 @@
 import {
+  IconAccessPoint,
   IconBell,
   IconChart,
   IconChip,
@@ -61,6 +62,7 @@ export function DashboardPage({ data, onNavigate }: DashboardPageProps) {
     wan,
     clients,
     wifi,
+    aps,
     devices,
     events,
     history,
@@ -70,7 +72,10 @@ export function DashboardPage({ data, onNavigate }: DashboardPageProps) {
   } = data;
 
   const wifiClients = clients.filter((c) => c.connection === 'wifi');
+  const gatewayWifiClients = wifiClients.filter((c) => !c.apId);
   const wiredClients = clients.filter((c) => c.connection === 'wired');
+  const onlineAps = aps.filter((ap) => ap.status === 'online');
+  const apWifiClientsCount = wifiClients.filter((c) => Boolean(c.apId)).length;
 
   const downRate = formatBitrate(latestRxBytesPerSec);
   const upRate = formatBitrate(latestTxBytesPerSec);
@@ -162,9 +167,16 @@ export function DashboardPage({ data, onNavigate }: DashboardPageProps) {
         <NetworkPath
           online={wan.online}
           gatewayName={board?.hostname ?? 'Gateway'}
-          wifiCount={wifiClients.length}
+          wifiCount={gatewayWifiClients.length}
           wiredCount={wiredClients.length}
-          onSelectBranch={(filter) => onNavigate('clients', filter)}
+          aps={aps.map((ap) => ({
+            id: ap.config.id,
+            name: ap.config.name,
+            online: ap.status === 'online',
+            clientCount: clients.filter((c) => c.apId === ap.config.id).length,
+          }))}
+          onSelectClients={(filter) => onNavigate('clients', filter)}
+          onSelectDevices={() => onNavigate('devices')}
         />
       </section>
 
@@ -237,17 +249,42 @@ export function DashboardPage({ data, onNavigate }: DashboardPageProps) {
           </div>
         </div>
 
-        <div className="kpi-cell">
+        <div
+          className="kpi-cell"
+          style={{ cursor: 'pointer' }}
+          onClick={() => onNavigate(aps.length > 0 ? 'devices' : 'wifi')}
+        >
           <div className="kpi-label">
-            <IconWifi size={14} /> Wireless
+            {aps.length > 0 ? (
+              <>
+                <IconAccessPoint size={14} /> Access points
+              </>
+            ) : (
+              <>
+                <IconWifi size={14} /> Wireless
+              </>
+            )}
           </div>
           <div className="kpi-main">
-            <span className="kpi-value">{wifi.length}</span>
+            <span className="kpi-value">
+              {aps.length > 0 ? (
+                <>
+                  {onlineAps.length}{' '}
+                  <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)' }}>
+                    of {aps.length} online
+                  </span>
+                </>
+              ) : (
+                wifi.length
+              )}
+            </span>
           </div>
           <div className="kpi-sub">
-            {wifi.length > 0
-              ? `${wifi.map((w) => w.info.ssid || w.device).slice(0, 2).join(', ')}`
-              : 'No active WiFi radios'}
+            {aps.length > 0
+              ? `${apWifiClientsCount} ${apWifiClientsCount === 1 ? 'device' : 'devices'} on their WiFi`
+              : wifi.length > 0
+                ? `${wifi.map((w) => w.info.ssid || w.device).slice(0, 2).join(', ')}`
+                : 'No active WiFi radios'}
           </div>
         </div>
       </section>
@@ -373,7 +410,7 @@ export function DashboardPage({ data, onNavigate }: DashboardPageProps) {
                           className={`pill ${client.connection === 'wifi' ? 'pill-accent' : ''}`}
                         >
                           {client.connection === 'wifi'
-                            ? `${client.ssid ?? 'WiFi'} (${client.band ?? ''})`
+                            ? `${client.ssid ?? 'WiFi'} (${client.band ?? ''})${client.apName ? ` · ${client.apName}` : ''}`
                             : 'Wired'}
                         </span>
                       </td>
@@ -411,13 +448,21 @@ export function DashboardPage({ data, onNavigate }: DashboardPageProps) {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {wifi.map((radio) => (
                   <div
-                    key={radio.device}
+                    key={`${radio.apId ?? 'gw'}-${radio.device}`}
                     className="topo-client-row"
                     style={{ cursor: 'pointer' }}
                     onClick={() => onNavigate('wifi')}
                   >
                     <div>
                       <strong>{radio.info.ssid || radio.device}</strong>
+                      {radio.apName && (
+                        <span
+                          className="muted-text"
+                          style={{ marginLeft: 6, fontSize: 11.5 }}
+                        >
+                          ({radio.apName})
+                        </span>
+                      )}
                       <div className="muted-text" style={{ fontSize: 11.5 }}>
                         {frequencyToBand(radio.info.frequency)} &middot; Ch{' '}
                         {radio.info.channel ?? '—'} &middot;{' '}

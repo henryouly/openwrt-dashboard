@@ -1,4 +1,4 @@
-import { UbusMode } from '../types/ubus';
+import { ManagedApConfig, UbusMode } from '../types/ubus';
 import { MockUbusClient } from './mockUbusClient';
 import { HttpUbusClient, UbusClient } from './ubusClient';
 
@@ -7,6 +7,15 @@ export function createUbusClient(mode: UbusMode, endpoint: string): UbusClient {
     return new MockUbusClient();
   }
   return new HttpUbusClient(endpoint);
+}
+
+export function createApUbusClient(config: ManagedApConfig): HttpUbusClient {
+  if (config.useDevProxy && import.meta.env.DEV) {
+    return new HttpUbusClient('/_ap-ubus', {
+      'X-OpenWRT-Target': config.url,
+    });
+  }
+  return new HttpUbusClient(config.url);
 }
 
 export function getDefaultConnectionSettings(): {

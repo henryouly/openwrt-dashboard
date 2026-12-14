@@ -79,14 +79,21 @@ export function TopologyPage({ data, onNavigate }: TopologyPageProps) {
         {wifi.map((radio) => {
           const ssid = radio.info.ssid || radio.device;
           const radioClients = clients.filter(
-            (c) => c.connection === 'wifi' && c.ssid === ssid,
+            (c) =>
+              c.connection === 'wifi' &&
+              c.ssid === ssid &&
+              (c.apId ?? '') === (radio.apId ?? ''),
           );
           return (
-            <section key={radio.device} className="topo-group">
+            <section
+              key={`${radio.apId ?? 'gw'}-${radio.device}`}
+              className="topo-group"
+            >
               <div className="topo-group-header">
                 <div>
                   <div className="card-title">
                     <IconWifi size={15} /> {ssid}
+                    <span className="pill">{radio.apName ?? 'Gateway'}</span>
                   </div>
                   <div className="muted-text" style={{ fontSize: 11.5 }}>
                     {frequencyToBand(radio.info.frequency)} &middot; Ch{' '}

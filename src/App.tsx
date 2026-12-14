@@ -4,6 +4,7 @@ import { NavRoute, Shell } from './components/Shell';
 import { useRouterData } from './hooks/useRouterData';
 import { ClientsPage } from './pages/ClientsPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { DevicesPage } from './pages/DevicesPage';
 import { LogsPage } from './pages/LogsPage';
 import { NetworkPage } from './pages/NetworkPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -14,6 +15,7 @@ import { UbusMode } from './types/ubus';
 const VALID_ROUTES: NavRoute[] = [
   'dashboard',
   'topology',
+  'devices',
   'clients',
   'wifi',
   'network',
@@ -132,6 +134,7 @@ export function App() {
       {route === 'topology' && (
         <TopologyPage data={data} onNavigate={navigate} />
       )}
+      {route === 'devices' && <DevicesPage data={data} />}
       {route === 'clients' && (
         <ClientsPage
           clients={data.clients}

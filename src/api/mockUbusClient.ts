@@ -2,6 +2,7 @@ import {
   ActivityEvent,
   DhcpLeasesResponse,
   HostHintsMap,
+  ManagedApRuntime,
   NetworkDeviceStatusMap,
   NetworkInterfaceStatus,
   ProcStatCpuSnapshot,
@@ -13,6 +14,84 @@ import {
   WifiInterfaceSnapshot,
 } from '../types/ubus';
 import { UbusClient } from './ubusClient';
+
+export function createMockSecondaryAp(): ManagedApRuntime {
+  const now = Date.now();
+  return {
+    config: {
+      id: 'mock-office-ap',
+      name: 'Office AP',
+      url: 'https://192.168.1.2/ubus',
+      username: 'root',
+      useDevProxy: false,
+    },
+    status: 'online',
+    error: null,
+    lastUpdatedAt: now,
+    board: {
+      kernel: '6.6.73',
+      hostname: 'office-ap',
+      system: 'ARMv8 Processor rev 4',
+      model: 'TP-Link EAP615-Wall (Mock)',
+      board_name: 'tplink,eap615-wall-v1',
+      release: {
+        distribution: 'OpenWrt',
+        version: '24.10.0',
+        revision: 'r28427-6df0e3d02a',
+        target: 'mediatek/mt7622',
+        description: 'OpenWrt 24.10.0 r28427-6df0e3d02a',
+      },
+    },
+    info: {
+      localtime: Math.floor(now / 1000),
+      uptime: 3 * 86400 + 2 * 3600 + 11 * 60,
+      load: [Math.round(0.08 * 65536), Math.round(0.09 * 65536), Math.round(0.07 * 65536)],
+      memory: {
+        total: 256 * 1024 * 1024,
+        free: 120 * 1024 * 1024,
+        shared: 2 * 1024 * 1024,
+        buffered: 14 * 1024 * 1024,
+        available: 168 * 1024 * 1024,
+        cached: 34 * 1024 * 1024,
+      },
+      swap: { total: 0, free: 0 },
+    },
+    wifi: [
+      {
+        device: 'phy1-ap0',
+        apId: 'mock-office-ap',
+        apName: 'Office AP',
+        info: {
+          device: 'phy1-ap0',
+          ssid: 'Home',
+          bssid: '94:83:C4:2B:99:11',
+          mode: 'Master',
+          channel: 149,
+          frequency: 5745,
+          txpower: 20,
+          noise: -94,
+          encryption: { enabled: true, description: 'WPA3 SAE (CCMP)' },
+        },
+        stations: [
+          {
+            mac: 'E4:5F:01:30:A8:14',
+            signal: -52,
+            noise: -94,
+            rx: { rate: 866700 },
+            tx: { rate: 1200000 },
+          },
+          {
+            mac: 'DC:A6:32:88:1F:20',
+            signal: -59,
+            noise: -94,
+            rx: { rate: 433300 },
+            tx: { rate: 576000 },
+          },
+        ],
+      },
+    ],
+  };
+}
 
 const LOAD_SCALE = 65536;
 const TOTAL_RAM_BYTES = 1024 * 1024 * 1024; // 1 GiB

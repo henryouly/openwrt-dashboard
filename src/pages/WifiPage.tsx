@@ -30,13 +30,19 @@ export function WifiPage({ wifi }: WifiPageProps) {
       ) : (
         <div className="topo-grid">
           {wifi.map((radio) => (
-            <section key={radio.device} className="card">
+            <section
+              key={`${radio.apId ?? 'gw'}-${radio.device}`}
+              className="card"
+            >
               <div className="card-header">
                 <h3 className="card-title">
                   <span className="card-title-icon">
                     <IconWifi size={14} />
                   </span>
                   {radio.info.ssid || radio.device}
+                  <span className="pill">
+                    {radio.apName ?? 'Gateway'}
+                  </span>
                 </h3>
                 <span className="pill pill-ok">
                   {radio.stations.length}{' '}
