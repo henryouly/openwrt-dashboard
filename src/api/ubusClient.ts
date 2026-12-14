@@ -559,7 +559,7 @@ export class HttpUbusClient implements UbusClient {
       );
     }
 
-    if (!Array.isArray(data.result) || data.result.length === 0) {
+    if (!Array.isArray(data.result) || (data.result as unknown[]).length === 0) {
       throw new UbusError('Malformed ubus RPC response.');
     }
 

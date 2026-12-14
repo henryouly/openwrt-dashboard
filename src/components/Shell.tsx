@@ -1,4 +1,14 @@
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  JSX,
+  onCleanup,
+  onMount,
+  Show,
+} from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import { ConnectionState, WanSummary } from '../hooks/useRouterData';
 import { ClientDevice, SystemBoardInfo, UbusMode } from '../types/ubus';
 import { applyTheme, getSavedTheme, ThemePreference } from '../utils/theme';
@@ -43,7 +53,7 @@ interface ShellProps {
   onTogglePause: () => void;
   onSwitchMode: (mode: UbusMode) => void;
   onLogout: () => void;
-  children: ReactNode;
+  children: JSX.Element;
 }
 
 const NAV_ITEMS: Array<{
@@ -61,35 +71,20 @@ const NAV_ITEMS: Array<{
   { id: 'settings', label: 'Settings', icon: IconSettings },
 ];
 
-export function Shell({
-  route,
-  onNavigate,
-  mode,
-  username,
-  connectionState,
-  board,
-  wan,
-  clients,
-  alertCount,
-  pollIntervalMs,
-  isPollingPaused,
-  onPollIntervalChange,
-  onTogglePause,
-  onSwitchMode,
-  onLogout,
-  children,
-}: ShellProps) {
-  const [theme, setTheme] = useState<ThemePreference>(() => getSavedTheme());
-  const [accountOpen, setAccountOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const accountRef = useRef<HTMLDivElement>(null);
+const THEME_OPTIONS: readonly ThemePreference[] = ['system', 'light', 'dark'];
 
-  useEffect(() => {
-    applyTheme(theme);
-  }, [theme]);
+export function Shell(props: ShellProps) {
+  const [theme, setTheme] = createSignal<ThemePreference>(getSavedTheme());
+  const [accountOpen, setAccountOpen] = createSignal(false);
+  const [searchOpen, setSearchOpen] = createSignal(false);
+  const [searchQuery, setSearchQuery] = createSignal('');
+  let accountRef: HTMLDivElement | undefined;
 
-  useEffect(() => {
+  createEffect(() => {
+    applyTheme(theme());
+  });
+
+  onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
@@ -100,27 +95,24 @@ export function Shell({
       }
     };
     const onClickOutside = (event: MouseEvent) => {
-      if (
-        accountRef.current &&
-        !accountRef.current.contains(event.target as Node)
-      ) {
+      if (accountRef && !accountRef.contains(event.target as Node)) {
         setAccountOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     document.addEventListener('mousedown', onClickOutside);
-    return () => {
+    onCleanup(() => {
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onClickOutside);
-    };
-  }, []);
+    });
+  });
 
-  const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  const searchResults = createMemo(() => {
+    const q = searchQuery().trim().toLowerCase();
     const pages = NAV_ITEMS.filter(
       (item) => !q || item.label.toLowerCase().includes(q),
     );
-    const matchedClients = clients
+    const matchedClients = props.clients
       .filter(
         (c) =>
           !q ||
@@ -130,172 +122,182 @@ export function Shell({
       )
       .slice(0, 6);
     return { pages, matchedClients };
-  }, [searchQuery, clients]);
+  });
 
-  const internetTone =
-    connectionState === 'rebooting'
+  const internetTone = () =>
+    props.connectionState === 'rebooting'
       ? 'warn'
-      : wan.online
+      : props.wan.online
         ? 'ok'
         : 'bad';
-  const internetLabel =
-    connectionState === 'rebooting'
+
+  const internetLabel = () =>
+    props.connectionState === 'rebooting'
       ? 'Rebooting'
-      : wan.online
+      : props.wan.online
         ? 'Internet'
         : 'Offline';
 
   return (
-    <div className="shell">
-      <nav className="rail" aria-label="Main navigation">
+    <div class="shell">
+      <nav class="rail" aria-label="Main navigation">
         <button
           type="button"
-          className="rail-brand"
+          class="rail-brand"
           aria-label="Dashboard home"
-          onClick={() => onNavigate('dashboard')}
+          onClick={() => props.onNavigate('dashboard')}
         >
-          <span className="brand-badge">N</span>
+          <span class="brand-badge">N</span>
         </button>
 
-        <div className="rail-links">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-            const active = route === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-label={label}
-                aria-current={active ? 'page' : undefined}
-                className={`rail-link ${active ? 'active' : ''}`}
-                onClick={() => onNavigate(id)}
-              >
-                <Icon size={18} />
-                <span className="rail-tooltip">{label}</span>
-              </button>
-            );
-          })}
+        <div class="rail-links">
+          <For each={NAV_ITEMS}>
+            {(item) => {
+              const active = () => props.route === item.id;
+              return (
+                <button
+                  type="button"
+                  aria-label={item.label}
+                  aria-current={active() ? 'page' : undefined}
+                  class={`rail-link ${active() ? 'active' : ''}`}
+                  onClick={() => props.onNavigate(item.id)}
+                >
+                  <Dynamic component={item.icon} size={18} />
+                  <span class="rail-tooltip">{item.label}</span>
+                </button>
+              );
+            }}
+          </For>
         </div>
 
-        <div className="rail-spacer" />
+        <div class="rail-spacer" />
 
-        <div className="rail-footer">
+        <div class="rail-footer">
           <a
             href="/cgi-bin/luci/"
             target="_blank"
             rel="noopener noreferrer"
-            className="rail-link"
+            class="rail-link"
             aria-label="Open LuCI"
             title="Open LuCI (advanced settings)"
           >
             <IconExternal size={17} />
-            <span className="rail-tooltip">Open LuCI</span>
+            <span class="rail-tooltip">Open LuCI</span>
           </a>
           <button
             type="button"
-            className="rail-link"
+            class="rail-link"
             aria-label="Sign out"
-            title={`Sign out ${username}`}
-            onClick={onLogout}
+            title={`Sign out ${props.username}`}
+            onClick={() => props.onLogout()}
           >
             <IconLogout size={17} />
-            <span className="rail-tooltip">Sign Out</span>
+            <span class="rail-tooltip">Sign Out</span>
           </button>
         </div>
       </nav>
 
-      <div className="shell-main">
-        <header className="topbar">
-          <div className="topbar-identity">
-            <span className="topbar-hostname">
-              {board?.hostname ?? 'OpenWrt'}
+      <div class="shell-main">
+        <header class="topbar">
+          <div class="topbar-identity">
+            <span class="topbar-hostname">
+              {props.board?.hostname ?? 'OpenWrt'}
             </span>
-            {board && (
-              <span className="topbar-meta">
-                {board.model} &middot; OpenWrt {board.release.version}
-              </span>
-            )}
-            <span className={`mode-badge mode-${mode}`}>
-              {mode === 'mock' ? 'Mock' : 'Live'}
+            <Show when={props.board}>
+              {(board) => (
+                <span class="topbar-meta">
+                  {board().model} &middot; OpenWrt {board().release.version}
+                </span>
+              )}
+            </Show>
+            <span class={`mode-badge mode-${props.mode}`}>
+              {props.mode === 'mock' ? 'Mock' : 'Live'}
             </span>
           </div>
 
-          <div className="topbar-right">
+          <div class="topbar-right">
             <button
               type="button"
-              className="search-trigger"
+              class="search-trigger"
               onClick={() => {
                 setSearchQuery('');
                 setSearchOpen(true);
               }}
             >
               <IconSearch size={14} />
-              <span className="search-placeholder">Search</span>
-              <kbd className="kbd">Ctrl K</kbd>
+              <span class="search-placeholder">Search</span>
+              <kbd class="kbd">Ctrl K</kbd>
             </button>
 
-            <span className="internet-pill" title={wan.ip ? `WAN ${wan.ip}` : 'WAN status'}>
+            <span
+              class="internet-pill"
+              title={props.wan.ip ? `WAN ${props.wan.ip}` : 'WAN status'}
+            >
               <span
-                className={`dot dot-${internetTone} ${wan.online && connectionState === 'connected' ? 'pulse' : ''}`}
+                class={`dot dot-${internetTone()} ${props.wan.online && props.connectionState === 'connected' ? 'pulse' : ''}`}
               />
-              {internetLabel}
+              {internetLabel()}
             </span>
 
             <button
               type="button"
-              className="icon-btn"
+              class="icon-btn"
               aria-label="System activity"
               title="System Log"
-              onClick={() => onNavigate('logs')}
+              onClick={() => props.onNavigate('logs')}
             >
               <IconBell size={17} />
-              {alertCount > 0 && <span className="bell-dot" />}
+              <Show when={props.alertCount > 0}>
+                <span class="bell-dot" />
+              </Show>
             </button>
 
-            <div className="account-menu" ref={accountRef}>
+            <div class="account-menu" ref={accountRef}>
               <button
                 type="button"
-                className="avatar-btn"
+                class="avatar-btn"
                 aria-label="Account and display settings"
-                aria-expanded={accountOpen}
+                aria-expanded={accountOpen()}
                 onClick={() => setAccountOpen((prev) => !prev)}
               >
-                {username.slice(0, 1).toUpperCase()}
+                {props.username.slice(0, 1).toUpperCase()}
               </button>
 
-              {accountOpen && (
-                <div className="popover">
-                  <div className="popover-header">
-                    Signed in as <strong>{username}</strong>
-                    <span className="muted-text">
-                      {mode === 'mock' ? 'Simulated router' : 'Live /ubus'}
+              <Show when={accountOpen()}>
+                <div class="popover">
+                  <div class="popover-header">
+                    Signed in as <strong>{props.username}</strong>
+                    <span class="muted-text">
+                      {props.mode === 'mock' ? 'Simulated router' : 'Live /ubus'}
                     </span>
                   </div>
 
-                  <div className="popover-section">
-                    <span className="popover-label">Theme</span>
-                    <div className="segmented compact">
-                      {(['system', 'light', 'dark'] as const).map((opt) => (
-                        <button
-                          key={opt}
-                          type="button"
-                          className={`seg-btn ${theme === opt ? 'active' : ''}`}
-                          onClick={() => setTheme(opt)}
-                        >
-                          {opt[0].toUpperCase() + opt.slice(1)}
-                        </button>
-                      ))}
+                  <div class="popover-section">
+                    <span class="popover-label">Theme</span>
+                    <div class="segmented compact">
+                      <For each={THEME_OPTIONS}>
+                        {(opt) => (
+                          <button
+                            type="button"
+                            class={`seg-btn ${theme() === opt ? 'active' : ''}`}
+                            onClick={() => setTheme(opt)}
+                          >
+                            {opt[0].toUpperCase() + opt.slice(1)}
+                          </button>
+                        )}
+                      </For>
                     </div>
                   </div>
 
-                  <div className="popover-section">
-                    <span className="popover-label">Polling</span>
-                    <div className="popover-row">
+                  <div class="popover-section">
+                    <span class="popover-label">Polling</span>
+                    <div class="popover-row">
                       <select
-                        className="input compact-select"
+                        class="input compact-select"
                         aria-label="Polling interval"
-                        value={pollIntervalMs}
+                        value={props.pollIntervalMs}
                         onChange={(e) =>
-                          onPollIntervalChange(Number(e.target.value))
+                          props.onPollIntervalChange(Number(e.currentTarget.value))
                         }
                       >
                         <option value={2000}>Every 2s</option>
@@ -305,25 +307,25 @@ export function Shell({
                       </select>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={onTogglePause}
+                        class="btn btn-secondary btn-sm"
+                        onClick={() => props.onTogglePause()}
                       >
-                        {isPollingPaused ? 'Resume' : 'Pause'}
+                        {props.isPollingPaused ? 'Resume' : 'Pause'}
                       </button>
                     </div>
                   </div>
 
-                  <div className="popover-divider" />
+                  <div class="popover-divider" />
 
                   <button
                     type="button"
-                    className="popover-item"
+                    class="popover-item"
                     onClick={() => {
                       setAccountOpen(false);
-                      onSwitchMode(mode === 'mock' ? 'live' : 'mock');
+                      props.onSwitchMode(props.mode === 'mock' ? 'live' : 'mock');
                     }}
                   >
-                    {mode === 'mock'
+                    {props.mode === 'mock'
                       ? 'Switch to Live Router…'
                       : 'Switch to Mock Demo'}
                   </button>
@@ -332,7 +334,7 @@ export function Shell({
                     href="/cgi-bin/luci/"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="popover-item"
+                    class="popover-item"
                     onClick={() => setAccountOpen(false)}
                   >
                     <IconExternal size={14} /> Open LuCI
@@ -340,92 +342,95 @@ export function Shell({
 
                   <button
                     type="button"
-                    className="popover-item danger-text"
+                    class="popover-item danger-text"
                     onClick={() => {
                       setAccountOpen(false);
-                      onLogout();
+                      props.onLogout();
                     }}
                   >
                     <IconLogout size={14} /> Sign Out
                   </button>
                 </div>
-              )}
+              </Show>
             </div>
           </div>
         </header>
 
-        <main className="shell-content">{children}</main>
+        <main class="shell-content">{props.children}</main>
       </div>
 
-      {searchOpen && (
+      <Show when={searchOpen()}>
         <div
-          className="dialog-backdrop"
+          class="dialog-backdrop"
           role="presentation"
           onClick={(e) => {
             if (e.target === e.currentTarget) setSearchOpen(false);
           }}
         >
-          <div className="search-modal" role="dialog" aria-label="Quick search">
-            <div className="search-modal-input">
+          <div class="search-modal" role="dialog" aria-label="Quick search">
+            <div class="search-modal-input">
               <IconSearch size={16} />
               <input
                 type="text"
-                autoFocus
+                autofocus
                 placeholder="Jump to a page or search client devices…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                value={searchQuery()}
+                onInput={(e) => setSearchQuery(e.currentTarget.value)}
               />
-              <kbd className="kbd">Esc</kbd>
+              <kbd class="kbd">Esc</kbd>
             </div>
-            <div className="search-results">
-              {searchResults.pages.length > 0 && (
-                <div className="search-group">
-                  <div className="search-group-title">Pages</div>
-                  {searchResults.pages.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="search-item"
-                      onClick={() => {
-                        onNavigate(item.id);
-                        setSearchOpen(false);
-                      }}
-                    >
-                      <item.icon size={15} />
-                      <span>{item.label}</span>
-                    </button>
-                  ))}
+            <div class="search-results">
+              <Show when={searchResults().pages.length > 0}>
+                <div class="search-group">
+                  <div class="search-group-title">Pages</div>
+                  <For each={searchResults().pages}>
+                    {(item) => (
+                      <button
+                        type="button"
+                        class="search-item"
+                        onClick={() => {
+                          props.onNavigate(item.id);
+                          setSearchOpen(false);
+                        }}
+                      >
+                        <Dynamic component={item.icon} size={15} />
+                        <span>{item.label}</span>
+                      </button>
+                    )}
+                  </For>
                 </div>
-              )}
+              </Show>
 
-              {searchResults.matchedClients.length > 0 && (
-                <div className="search-group">
-                  <div className="search-group-title">Clients</div>
-                  {searchResults.matchedClients.map((client) => (
-                    <button
-                      key={client.mac}
-                      type="button"
-                      className="search-item"
-                      onClick={() => {
-                        onNavigate('clients');
-                        setSearchOpen(false);
-                      }}
-                    >
-                      {client.connection === 'wifi' ? (
-                        <IconWifi size={15} />
-                      ) : (
-                        <IconEthernet size={15} />
-                      )}
-                      <span>{client.name}</span>
-                      <span className="search-item-meta mono">{client.ip}</span>
-                    </button>
-                  ))}
+              <Show when={searchResults().matchedClients.length > 0}>
+                <div class="search-group">
+                  <div class="search-group-title">Clients</div>
+                  <For each={searchResults().matchedClients}>
+                    {(client) => (
+                      <button
+                        type="button"
+                        class="search-item"
+                        onClick={() => {
+                          props.onNavigate('clients');
+                          setSearchOpen(false);
+                        }}
+                      >
+                        <Show
+                          when={client.connection === 'wifi'}
+                          fallback={<IconEthernet size={15} />}
+                        >
+                          <IconWifi size={15} />
+                        </Show>
+                        <span>{client.name}</span>
+                        <span class="search-item-meta mono">{client.ip}</span>
+                      </button>
+                    )}
+                  </For>
                 </div>
-              )}
+              </Show>
             </div>
           </div>
         </div>
-      )}
+      </Show>
     </div>
   );
 }

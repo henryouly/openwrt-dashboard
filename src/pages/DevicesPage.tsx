@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { createMemo, createSignal, For, Show } from 'solid-js';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { IconAccessPoint, IconRouter, IconWifi } from '../components/Icons';
 import { UseRouterDataResult } from '../hooks/useRouterData';
@@ -14,55 +14,40 @@ interface DevicesPageProps {
   data: UseRouterDataResult;
 }
 
-export function DevicesPage({ data }: DevicesPageProps) {
-  const {
-    board,
-    info,
-    gatewayWifi,
-    aps,
-    addAp,
-    connectAp,
-    disconnectAp,
-    removeAp,
-    rebootAp,
-  } = data;
+export function DevicesPage(props: DevicesPageProps) {
+  const [addOpen, setAddOpen] = createSignal(false);
+  const [name, setName] = createSignal('');
+  const [url, setUrl] = createSignal('https://192.168.20.2/ubus');
+  const [username, setUsername] = createSignal('root');
+  const [password, setPassword] = createSignal('');
+  const [useDevProxy, setUseDevProxy] = createSignal<boolean>(import.meta.env.DEV);
+  const [addBusy, setAddBusy] = createSignal(false);
+  const [addError, setAddError] = createSignal<string | null>(null);
 
-  const [addOpen, setAddOpen] = useState(false);
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('https://192.168.20.2/ubus');
-  const [username, setUsername] = useState('root');
-  const [password, setPassword] = useState('');
-  const [useDevProxy, setUseDevProxy] = useState<boolean>(import.meta.env.DEV);
-  const [addBusy, setAddBusy] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
+  const [reconnectingAp, setReconnectingAp] =
+    createSignal<ManagedApRuntime | null>(null);
+  const [reconnectPassword, setReconnectPassword] = createSignal('');
+  const [reconnectBusy, setReconnectBusy] = createSignal(false);
+  const [reconnectError, setReconnectError] = createSignal<string | null>(null);
 
-  const [reconnectingAp, setReconnectingAp] = useState<ManagedApRuntime | null>(
-    null,
-  );
-  const [reconnectPassword, setReconnectPassword] = useState('');
-  const [reconnectBusy, setReconnectBusy] = useState(false);
-  const [reconnectError, setReconnectError] = useState<string | null>(null);
+  const [rebootTarget, setRebootTarget] =
+    createSignal<ManagedApRuntime | null>(null);
 
-  const [rebootTarget, setRebootTarget] = useState<ManagedApRuntime | null>(
-    null,
+  const gatewayWifiClients = createMemo(() =>
+    props.data.gatewayWifi.reduce((sum, r) => sum + r.stations.length, 0),
   );
 
-  const gatewayWifiClients = gatewayWifi.reduce(
-    (sum, r) => sum + r.stations.length,
-    0,
-  );
-
-  const handleAddSubmit = async (event: FormEvent) => {
+  const handleAddSubmit = async (event: SubmitEvent) => {
     event.preventDefault();
     setAddBusy(true);
     setAddError(null);
     try {
-      await addAp({
-        name: name.trim() || 'Access Point',
-        url,
-        username,
-        password,
-        useDevProxy,
+      await props.data.addAp({
+        name: name().trim() || 'Access Point',
+        url: url(),
+        username: username(),
+        password: password(),
+        useDevProxy: useDevProxy(),
       });
       setAddOpen(false);
       setName('');
@@ -76,13 +61,14 @@ export function DevicesPage({ data }: DevicesPageProps) {
     }
   };
 
-  const handleReconnectSubmit = async (event: FormEvent) => {
+  const handleReconnectSubmit = async (event: SubmitEvent) => {
     event.preventDefault();
-    if (!reconnectingAp) return;
+    const target = reconnectingAp();
+    if (!target) return;
     setReconnectBusy(true);
     setReconnectError(null);
     try {
-      await connectAp(reconnectingAp.config.id, reconnectPassword);
+      await props.data.connectAp(target.config.id, reconnectPassword());
       setReconnectingAp(null);
       setReconnectPassword('');
     } catch (err) {
@@ -95,17 +81,17 @@ export function DevicesPage({ data }: DevicesPageProps) {
   };
 
   return (
-    <div className="page">
-      <div className="page-header">
+    <div class="page">
+      <div class="page-header">
         <div>
-          <h1 className="page-title">Devices</h1>
-          <p className="page-subtitle">
+          <h1 class="page-title">Devices</h1>
+          <p class="page-subtitle">
             Manage your gateway and OpenWRT access points over <code>/ubus</code>.
           </p>
         </div>
         <button
           type="button"
-          className="btn btn-primary"
+          class="btn btn-primary"
           onClick={() => {
             setAddError(null);
             setAddOpen(true);
@@ -116,40 +102,48 @@ export function DevicesPage({ data }: DevicesPageProps) {
       </div>
 
       {/* Gateway Card */}
-      <section className="card">
-        <div className="card-header">
-          <h3 className="card-title">
-            <span className="card-title-icon">
+      <section class="card">
+        <div class="card-header">
+          <h3 class="card-title">
+            <span class="card-title-icon">
               <IconRouter size={14} />
             </span>
-            {board?.hostname ?? 'Gateway'}
-            <span className="pill pill-accent">Gateway</span>
+            {props.data.board?.hostname ?? 'Gateway'}
+            <span class="pill pill-accent">Gateway</span>
           </h3>
-          <span className="pill pill-ok">Online</span>
+          <span class="pill pill-ok">Online</span>
         </div>
-        <div className="card-body">
-          <dl className="spec-grid">
+        <div class="card-body">
+          <dl class="spec-grid">
             <div>
               <dt>Model</dt>
-              <dd>{board?.model ?? '—'}</dd>
+              <dd>{props.data.board?.model ?? '—'}</dd>
             </div>
             <div>
               <dt>Firmware</dt>
-              <dd>{board ? `OpenWrt ${board.release.version}` : '—'}</dd>
+              <dd>
+                {props.data.board
+                  ? `OpenWrt ${props.data.board.release.version}`
+                  : '—'}
+              </dd>
             </div>
             <div>
               <dt>Uptime</dt>
-              <dd>{info ? formatUptime(info.uptime) : '—'}</dd>
+              <dd>
+                {props.data.info ? formatUptime(props.data.info.uptime) : '—'}
+              </dd>
             </div>
             <div>
               <dt>CPU Load</dt>
-              <dd className="mono">{info ? formatLoad(info.load[0]) : '—'}</dd>
+              <dd class="mono">
+                {props.data.info ? formatLoad(props.data.info.load[0]) : '—'}
+              </dd>
             </div>
             <div>
               <dt>WiFi Clients</dt>
               <dd>
-                {gatewayWifiClients} across {gatewayWifi.length}{' '}
-                {gatewayWifi.length === 1 ? 'SSID' : 'SSIDs'}
+                {gatewayWifiClients()} across {props.data.gatewayWifi.length}{' '}
+                {props.data.gatewayWifi.length === 1 ? 'SSID' : 'SSIDs'}
               </dd>
             </div>
           </dl>
@@ -157,230 +151,239 @@ export function DevicesPage({ data }: DevicesPageProps) {
       </section>
 
       {/* Secondary Access Points */}
-      <div className="page-header" style={{ marginTop: 4 }}>
-        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
-          Access Points ({aps.length})
+      <div class="page-header" style={{ 'margin-top': '4px' }}>
+        <h2 style={{ margin: '0', 'font-size': '16px', 'font-weight': '600' }}>
+          Access Points ({props.data.aps.length})
         </h2>
       </div>
 
-      {aps.length === 0 ? (
-        <section className="card">
-          <div className="card-body" style={{ paddingTop: 20 }}>
-            <p className="muted-text" style={{ margin: 0 }}>
-              No secondary access points configured yet. Click{' '}
-              <strong>+ Add Access Point</strong> to connect another OpenWRT
-              dumb AP via <code>/ubus</code> so its radios and roamed Wi-Fi
-              clients appear across Dashboard, Clients, WiFi, and Topology.
-            </p>
-          </div>
-        </section>
-      ) : (
-        <div className="topo-grid">
-          {aps.map((ap) => {
-            const apClients = ap.wifi.reduce(
-              (sum, r) => sum + r.stations.length,
-              0,
-            );
-            const memTotal = ap.info?.memory.total ?? 0;
-            const memAvail = ap.info
-              ? ap.info.memory.available > 0
-                ? ap.info.memory.available
-                : ap.info.memory.free +
-                  ap.info.memory.buffered +
-                  ap.info.memory.cached
-              : 0;
-            const memPct =
-              memTotal > 0
-                ? Math.round(((memTotal - memAvail) / memTotal) * 100)
-                : null;
+      <Show
+        when={props.data.aps.length > 0}
+        fallback={
+          <section class="card">
+            <div class="card-body" style={{ 'padding-top': '20px' }}>
+              <p class="muted-text" style={{ margin: '0' }}>
+                No secondary access points configured yet. Click{' '}
+                <strong>+ Add Access Point</strong> to connect another OpenWRT
+                dumb AP via <code>/ubus</code> so its radios and roamed Wi-Fi
+                clients appear across Dashboard, Clients, WiFi, and Topology.
+              </p>
+            </div>
+          </section>
+        }
+      >
+        <div class="topo-grid">
+          <For each={props.data.aps}>
+            {(ap) => {
+              const apClients = ap.wifi.reduce(
+                (sum, r) => sum + r.stations.length,
+                0,
+              );
+              const memTotal = ap.info?.memory.total ?? 0;
+              const memAvail = ap.info
+                ? ap.info.memory.available > 0
+                  ? ap.info.memory.available
+                  : ap.info.memory.free +
+                    ap.info.memory.buffered +
+                    ap.info.memory.cached
+                : 0;
+              const memPct =
+                memTotal > 0
+                  ? Math.round(((memTotal - memAvail) / memTotal) * 100)
+                  : null;
 
-            const statusTone =
-              ap.status === 'online'
-                ? 'pill-ok'
-                : ap.status === 'connecting'
-                  ? 'pill-warn'
-                  : ap.status === 'error'
-                    ? 'pill-bad'
-                    : '';
+              const statusTone =
+                ap.status === 'online'
+                  ? 'pill-ok'
+                  : ap.status === 'connecting'
+                    ? 'pill-warn'
+                    : ap.status === 'error'
+                      ? 'pill-bad'
+                      : '';
 
-            return (
-              <section key={ap.config.id} className="card">
-                <div className="card-header">
-                  <div>
-                    <h3 className="card-title">
-                      <span className="card-title-icon">
-                        <IconAccessPoint size={14} />
-                      </span>
-                      {ap.config.name}
-                    </h3>
-                    <div
-                      className="mono muted-text"
-                      style={{ fontSize: 11.5, marginTop: 3 }}
-                    >
-                      {ap.config.url}
-                      {ap.config.useDevProxy && import.meta.env.DEV
-                        ? ' · dev proxy'
-                        : ' · direct'}
+              return (
+                <section class="card">
+                  <div class="card-header">
+                    <div>
+                      <h3 class="card-title">
+                        <span class="card-title-icon">
+                          <IconAccessPoint size={14} />
+                        </span>
+                        {ap.config.name}
+                      </h3>
+                      <div
+                        class="mono muted-text"
+                        style={{ 'font-size': '11.5px', 'margin-top': '3px' }}
+                      >
+                        {ap.config.url}
+                        {ap.config.useDevProxy && import.meta.env.DEV
+                          ? ' · dev proxy'
+                          : ' · direct'}
+                      </div>
                     </div>
+                    <span class={`pill ${statusTone}`}>
+                      {ap.status === 'online'
+                        ? 'Online'
+                        : ap.status === 'connecting'
+                          ? 'Connecting…'
+                          : ap.status === 'error'
+                            ? 'Error'
+                            : 'Disconnected'}
+                    </span>
                   </div>
-                  <span className={`pill ${statusTone}`}>
-                    {ap.status === 'online'
-                      ? 'Online'
-                      : ap.status === 'connecting'
-                        ? 'Connecting…'
-                        : ap.status === 'error'
-                          ? 'Error'
-                          : 'Disconnected'}
-                  </span>
-                </div>
 
-                <div
-                  className="card-body"
-                  style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-                >
-                  {ap.error && (
-                    <div className="banner banner-bad">{ap.error}</div>
-                  )}
+                  <div
+                    class="card-body"
+                    style={{
+                      display: 'flex',
+                      'flex-direction': 'column',
+                      gap: '12px',
+                    }}
+                  >
+                    <Show when={ap.error}>
+                      <div class="banner banner-bad">{ap.error}</div>
+                    </Show>
 
-                  <dl className="spec-grid">
-                    <div>
-                      <dt>Model</dt>
-                      <dd>{ap.board?.model ?? '—'}</dd>
-                    </div>
-                    <div>
-                      <dt>Firmware</dt>
-                      <dd>
-                        {ap.board
-                          ? `OpenWrt ${ap.board.release.version}`
-                          : '—'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Uptime</dt>
-                      <dd>{ap.info ? formatUptime(ap.info.uptime) : '—'}</dd>
-                    </div>
-                    <div>
-                      <dt>CPU / Memory</dt>
-                      <dd className="mono">
-                        {ap.info ? formatLoad(ap.info.load[0]) : '—'}
-                        {memPct != null
-                          ? ` · ${memPct}% of ${formatBytes(memTotal)}`
-                          : ''}
-                      </dd>
-                    </div>
-                  </dl>
+                    <dl class="spec-grid">
+                      <div>
+                        <dt>Model</dt>
+                        <dd>{ap.board?.model ?? '—'}</dd>
+                      </div>
+                      <div>
+                        <dt>Firmware</dt>
+                        <dd>
+                          {ap.board
+                            ? `OpenWrt ${ap.board.release.version}`
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Uptime</dt>
+                        <dd>{ap.info ? formatUptime(ap.info.uptime) : '—'}</dd>
+                      </div>
+                      <div>
+                        <dt>CPU / Memory</dt>
+                        <dd class="mono">
+                          {ap.info ? formatLoad(ap.info.load[0]) : '—'}
+                          {memPct != null
+                            ? ` · ${memPct}% of ${formatBytes(memTotal)}`
+                            : ''}
+                        </dd>
+                      </div>
+                    </dl>
 
-                  {ap.wifi.length > 0 && (
+                    <Show when={ap.wifi.length > 0}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          'flex-direction': 'column',
+                          gap: '6px',
+                        }}
+                      >
+                        <div
+                          class="muted-text"
+                          style={{
+                            'font-size': '11.5px',
+                            'font-weight': '600',
+                            display: 'flex',
+                            'align-items': 'center',
+                            gap: '5px',
+                          }}
+                        >
+                          <IconWifi size={12} /> {apClients} WiFi{' '}
+                          {apClients === 1 ? 'client' : 'clients'} on{' '}
+                          {ap.wifi.length}{' '}
+                          {ap.wifi.length === 1 ? 'radio' : 'radios'}
+                        </div>
+                        <For each={ap.wifi}>
+                          {(radio) => (
+                            <div class="topo-client-row">
+                              <div>
+                                <strong>{radio.info.ssid || radio.device}</strong>
+                                <div
+                                  class="muted-text"
+                                  style={{ 'font-size': '11px' }}
+                                >
+                                  {frequencyToBand(radio.info.frequency)} &middot;
+                                  Ch {radio.info.channel ?? '—'}
+                                </div>
+                              </div>
+                              <span class="pill">
+                                {radio.stations.length}{' '}
+                                {radio.stations.length === 1 ? 'client' : 'clients'}
+                              </span>
+                            </div>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+
                     <div
                       style={{
                         display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6,
+                        'flex-wrap': 'wrap',
+                        gap: '8px',
+                        'padding-top': '4px',
                       }}
                     >
-                      <div
-                        className="muted-text"
-                        style={{
-                          fontSize: 11.5,
-                          fontWeight: 600,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 5,
-                        }}
+                      <Show
+                        when={ap.status === 'online'}
+                        fallback={
+                          <button
+                            type="button"
+                            class="btn btn-primary btn-sm"
+                            onClick={() => {
+                              setReconnectError(null);
+                              setReconnectPassword('');
+                              setReconnectingAp(ap);
+                            }}
+                          >
+                            Connect
+                          </button>
+                        }
                       >
-                        <IconWifi size={12} /> {apClients} WiFi{' '}
-                        {apClients === 1 ? 'client' : 'clients'} on{' '}
-                        {ap.wifi.length}{' '}
-                        {ap.wifi.length === 1 ? 'radio' : 'radios'}
-                      </div>
-                      {ap.wifi.map((radio) => (
-                        <div
-                          key={`${ap.config.id}-${radio.device}`}
-                          className="topo-client-row"
-                        >
-                          <div>
-                            <strong>{radio.info.ssid || radio.device}</strong>
-                            <div
-                              className="muted-text"
-                              style={{ fontSize: 11 }}
-                            >
-                              {frequencyToBand(radio.info.frequency)} &middot;
-                              Ch {radio.info.channel ?? '—'}
-                            </div>
-                          </div>
-                          <span className="pill">
-                            {radio.stations.length}{' '}
-                            {radio.stations.length === 1 ? 'client' : 'clients'}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      gap: 8,
-                      paddingTop: 4,
-                    }}
-                  >
-                    {ap.status !== 'online' ? (
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => {
-                          setReconnectError(null);
-                          setReconnectPassword('');
-                          setReconnectingAp(ap);
-                        }}
-                      >
-                        Connect
-                      </button>
-                    ) : (
-                      <>
                         <button
                           type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => void disconnectAp(ap.config.id)}
+                          class="btn btn-secondary btn-sm"
+                          onClick={() => void props.data.disconnectAp(ap.config.id)}
                         >
                           Disconnect
                         </button>
                         <button
                           type="button"
-                          className="btn btn-danger btn-sm"
+                          class="btn btn-danger btn-sm"
                           onClick={() => setRebootTarget(ap)}
                         >
                           Reboot
                         </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => void removeAp(ap.config.id)}
-                    >
-                      Remove
-                    </button>
+                      </Show>
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                        onClick={() => void props.data.removeAp(ap.config.id)}
+                      >
+                        Remove
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </section>
-            );
-          })}
+                </section>
+              );
+            }}
+          </For>
         </div>
-      )}
+      </Show>
 
       {/* Add Access Point Modal */}
-      {addOpen && (
+      <Show when={addOpen()}>
         <div
-          className="dialog-backdrop"
+          class="dialog-backdrop"
           role="presentation"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !addBusy) setAddOpen(false);
+            if (e.target === e.currentTarget && !addBusy()) setAddOpen(false);
           }}
         >
           <div
-            className="dialog-panel"
+            class="dialog-panel"
             role="dialog"
             aria-modal="true"
             aria-label="Add Access Point"
@@ -393,167 +396,180 @@ export function DevicesPage({ data }: DevicesPageProps) {
             </p>
             <form
               onSubmit={(e) => void handleAddSubmit(e)}
-              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+              style={{
+                display: 'flex',
+                'flex-direction': 'column',
+                gap: '12px',
+              }}
             >
-              {addError && <div className="banner banner-bad">{addError}</div>}
+              <Show when={addError()}>
+                <div class="banner banner-bad">{addError()}</div>
+              </Show>
 
-              <label className="field">
+              <label class="field">
                 <span>AP Name</span>
                 <input
-                  className="input"
+                  class="input"
                   type="text"
                   placeholder="Office AP"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  value={name()}
+                  onInput={(e) => setName(e.currentTarget.value)}
                   required
                 />
               </label>
 
-              <label className="field">
+              <label class="field">
                 <span>AP URL</span>
                 <input
-                  className="input mono"
+                  class="input mono"
                   type="text"
                   placeholder="https://192.168.20.2/ubus"
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
+                  value={url()}
+                  onInput={(e) => setUrl(e.currentTarget.value)}
                   required
                 />
               </label>
 
-              <label className="field">
+              <label class="field">
                 <span>Username</span>
                 <input
-                  className="input"
+                  class="input"
                   type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  value={username()}
+                  onInput={(e) => setUsername(e.currentTarget.value)}
                   required
                 />
               </label>
 
-              <label className="field">
+              <label class="field">
                 <span>Password</span>
                 <input
-                  className="input"
+                  class="input"
                   type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  value={password()}
+                  onInput={(e) => setPassword(e.currentTarget.value)}
                 />
               </label>
 
-              {import.meta.env.DEV && (
+              <Show when={import.meta.env.DEV}>
                 <label
                   style={{
                     display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    fontSize: 12,
+                    'align-items': 'center',
+                    gap: '8px',
+                    'font-size': '12px',
                     color: 'var(--muted)',
                   }}
                 >
                   <input
                     type="checkbox"
-                    checked={useDevProxy}
-                    onChange={(e) => setUseDevProxy(e.target.checked)}
+                    checked={useDevProxy()}
+                    onChange={(e) => setUseDevProxy(e.currentTarget.checked)}
                   />
                   Proxy via Vite dev server (avoids CORS &amp; self-signed HTTPS
                   cert errors)
                 </label>
-              )}
+              </Show>
 
-              <div className="dialog-actions" style={{ marginTop: 6 }}>
+              <div class="dialog-actions" style={{ 'margin-top': '6px' }}>
                 <button
                   type="button"
-                  className="btn btn-secondary"
-                  disabled={addBusy}
+                  class="btn btn-secondary"
+                  disabled={addBusy()}
                   onClick={() => setAddOpen(false)}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="btn btn-primary"
-                  disabled={addBusy}
+                  class="btn btn-primary"
+                  disabled={addBusy()}
                 >
-                  {addBusy ? 'Connecting…' : 'Connect & Save AP'}
+                  {addBusy() ? 'Connecting…' : 'Connect & Save AP'}
                 </button>
               </div>
             </form>
           </div>
         </div>
-      )}
+      </Show>
 
       {/* Reconnect AP Modal */}
-      {reconnectingAp && (
-        <div
-          className="dialog-backdrop"
-          role="presentation"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !reconnectBusy) {
-              setReconnectingAp(null);
-            }
-          }}
-        >
+      <Show when={reconnectingAp()}>
+        {(target) => (
           <div
-            className="dialog-panel"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Connect to ${reconnectingAp.config.name}`}
+            class="dialog-backdrop"
+            role="presentation"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !reconnectBusy()) {
+                setReconnectingAp(null);
+              }
+            }}
           >
-            <h2>Connect to {reconnectingAp.config.name}</h2>
-            <p className="mono">{reconnectingAp.config.url}</p>
-            <form
-              onSubmit={(e) => void handleReconnectSubmit(e)}
-              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            <div
+              class="dialog-panel"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Connect to ${target().config.name}`}
             >
-              {reconnectError && (
-                <div className="banner banner-bad">{reconnectError}</div>
-              )}
+              <h2>Connect to {target().config.name}</h2>
+              <p class="mono">{target().config.url}</p>
+              <form
+                onSubmit={(e) => void handleReconnectSubmit(e)}
+                style={{
+                  display: 'flex',
+                  'flex-direction': 'column',
+                  gap: '12px',
+                }}
+              >
+                <Show when={reconnectError()}>
+                  <div class="banner banner-bad">{reconnectError()}</div>
+                </Show>
 
-              <label className="field">
-                <span>Password ({reconnectingAp.config.username})</span>
-                <input
-                  className="input"
-                  type="password"
-                  autoFocus
-                  value={reconnectPassword}
-                  onChange={(e) => setReconnectPassword(e.target.value)}
-                />
-              </label>
+                <label class="field">
+                  <span>Password ({target().config.username})</span>
+                  <input
+                    class="input"
+                    type="password"
+                    autofocus
+                    value={reconnectPassword()}
+                    onInput={(e) => setReconnectPassword(e.currentTarget.value)}
+                  />
+                </label>
 
-              <div className="dialog-actions" style={{ marginTop: 6 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={reconnectBusy}
-                  onClick={() => setReconnectingAp(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={reconnectBusy}
-                >
-                  {reconnectBusy ? 'Connecting…' : 'Sign In'}
-                </button>
-              </div>
-            </form>
+                <div class="dialog-actions" style={{ 'margin-top': '6px' }}>
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    disabled={reconnectBusy()}
+                    onClick={() => setReconnectingAp(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    class="btn btn-primary"
+                    disabled={reconnectBusy()}
+                  >
+                    {reconnectBusy() ? 'Connecting…' : 'Sign In'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Show>
 
       <ConfirmDialog
-        open={rebootTarget !== null}
-        title={`Reboot ${rebootTarget?.config.name ?? 'AP'}?`}
+        open={rebootTarget() !== null}
+        title={`Reboot ${rebootTarget()?.config.name ?? 'AP'}?`}
         description="Wi-Fi clients associated with this access point will briefly disconnect or roam while it restarts."
         confirmLabel="Reboot AP"
         danger
         onCancel={() => setRebootTarget(null)}
         onConfirm={() => {
-          if (rebootTarget) {
-            void rebootAp(rebootTarget.config.id);
+          const target = rebootTarget();
+          if (target) {
+            void props.data.rebootAp(target.config.id);
           }
           setRebootTarget(null);
         }}

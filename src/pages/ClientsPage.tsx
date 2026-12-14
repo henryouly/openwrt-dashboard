@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { createMemo, createSignal, For, Show } from 'solid-js';
 import { IconEthernet, IconWifi } from '../components/Icons';
 import { ClientDevice } from '../types/ubus';
 import { formatUptime } from '../utils/format';
@@ -16,20 +16,21 @@ function signalTone(dbm?: number): string {
   return 'pill-bad';
 }
 
-export function ClientsPage({
-  clients,
-  filter,
-  onFilterChange,
-}: ClientsPageProps) {
-  const [query, setQuery] = useState('');
+export function ClientsPage(props: ClientsPageProps) {
+  const [query, setQuery] = createSignal('');
 
-  const wifiCount = clients.filter((c) => c.connection === 'wifi').length;
-  const wiredCount = clients.filter((c) => c.connection === 'wired').length;
+  const wifiCount = createMemo(
+    () => props.clients.filter((c) => c.connection === 'wifi').length,
+  );
+  const wiredCount = createMemo(
+    () => props.clients.filter((c) => c.connection === 'wired').length,
+  );
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return clients.filter((client) => {
-      if (filter !== 'all' && client.connection !== filter) return false;
+  const filtered = createMemo(() => {
+    const q = query().trim().toLowerCase();
+    const activeFilter = props.filter;
+    return props.clients.filter((client) => {
+      if (activeFilter !== 'all' && client.connection !== activeFilter) return false;
       if (!q) return true;
       return (
         client.name.toLowerCase().includes(q) ||
@@ -39,56 +40,56 @@ export function ClientsPage({
         (client.apName?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [clients, filter, query]);
+  });
 
   return (
-    <div className="page">
-      <div className="page-header">
+    <div class="page">
+      <div class="page-header">
         <div>
-          <h1 className="page-title">Client Devices</h1>
-          <p className="page-subtitle">
-            {clients.length} total &middot; {wifiCount} WiFi &middot; {wiredCount} wired
+          <h1 class="page-title">Client Devices</h1>
+          <p class="page-subtitle">
+            {props.clients.length} total &middot; {wifiCount()} WiFi &middot; {wiredCount()} wired
           </p>
         </div>
       </div>
 
-      <div className="toolbar">
-        <div className="segmented" role="tablist" aria-label="Filter clients">
+      <div class="toolbar">
+        <div class="segmented" role="tablist" aria-label="Filter clients">
           <button
             type="button"
-            className={`seg-btn ${filter === 'all' ? 'active' : ''}`}
-            onClick={() => onFilterChange('all')}
+            class={`seg-btn ${props.filter === 'all' ? 'active' : ''}`}
+            onClick={() => props.onFilterChange('all')}
           >
-            All ({clients.length})
+            All ({props.clients.length})
           </button>
           <button
             type="button"
-            className={`seg-btn ${filter === 'wifi' ? 'active' : ''}`}
-            onClick={() => onFilterChange('wifi')}
+            class={`seg-btn ${props.filter === 'wifi' ? 'active' : ''}`}
+            onClick={() => props.onFilterChange('wifi')}
           >
-            WiFi ({wifiCount})
+            WiFi ({wifiCount()})
           </button>
           <button
             type="button"
-            className={`seg-btn ${filter === 'wired' ? 'active' : ''}`}
-            onClick={() => onFilterChange('wired')}
+            class={`seg-btn ${props.filter === 'wired' ? 'active' : ''}`}
+            onClick={() => props.onFilterChange('wired')}
           >
-            Wired ({wiredCount})
+            Wired ({wiredCount()})
           </button>
         </div>
 
         <input
-          className="input toolbar-search"
+          class="input toolbar-search"
           type="search"
           placeholder="Filter by hostname, IP, MAC, or SSID…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
         />
       </div>
 
-      <section className="card">
-        <div className="table-wrap">
-          <table className="table">
+      <section class="card">
+        <div class="table-wrap">
+          <table class="table">
             <thead>
               <tr>
                 <th>Device</th>
@@ -100,52 +101,59 @@ export function ClientsPage({
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="muted-text">
-                    No matching client devices.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((client) => (
-                  <tr key={client.mac}>
-                    <td>
-                      <strong>{client.name}</strong>
-                    </td>
-                    <td className="mono">{client.ip}</td>
-                    <td className="mono muted-text">{client.mac}</td>
-                    <td>
-                      <span
-                        className={`pill ${client.connection === 'wifi' ? 'pill-accent' : ''}`}
-                      >
-                        {client.connection === 'wifi' ? (
-                          <IconWifi size={12} />
-                        ) : (
-                          <IconEthernet size={12} />
-                        )}
-                        {client.connection === 'wifi'
-                          ? `${client.ssid ?? 'WiFi'} · ${client.band ?? ''}${client.apName ? ` · ${client.apName}` : ''}`
-                          : 'Wired'}
-                      </span>
-                    </td>
-                    <td>
-                      {client.signalDbm != null ? (
-                        <span className={`pill ${signalTone(client.signalDbm)}`}>
-                          {client.signalDbm} dBm
-                          {client.txRateMbps ? ` · ${client.txRateMbps} Mbps` : ''}
-                        </span>
-                      ) : (
-                        <span className="muted-text">Ethernet</span>
-                      )}
-                    </td>
-                    <td className="muted-text">
-                      {client.leaseExpires != null
-                        ? formatUptime(client.leaseExpires)
-                        : '—'}
+              <Show
+                when={filtered().length > 0}
+                fallback={
+                  <tr>
+                    <td colSpan={6} class="muted-text">
+                      No matching client devices.
                     </td>
                   </tr>
-                ))
-              )}
+                }
+              >
+                <For each={filtered()}>
+                  {(client) => (
+                    <tr>
+                      <td>
+                        <strong>{client.name}</strong>
+                      </td>
+                      <td class="mono">{client.ip}</td>
+                      <td class="mono muted-text">{client.mac}</td>
+                      <td>
+                        <span
+                          class={`pill ${client.connection === 'wifi' ? 'pill-accent' : ''}`}
+                        >
+                          <Show
+                            when={client.connection === 'wifi'}
+                            fallback={<IconEthernet size={12} />}
+                          >
+                            <IconWifi size={12} />
+                          </Show>
+                          {client.connection === 'wifi'
+                            ? `${client.ssid ?? 'WiFi'} · ${client.band ?? ''}${client.apName ? ` · ${client.apName}` : ''}`
+                            : 'Wired'}
+                        </span>
+                      </td>
+                      <td>
+                        <Show
+                          when={client.signalDbm != null}
+                          fallback={<span class="muted-text">Ethernet</span>}
+                        >
+                          <span class={`pill ${signalTone(client.signalDbm)}`}>
+                            {client.signalDbm} dBm
+                            {client.txRateMbps ? ` · ${client.txRateMbps} Mbps` : ''}
+                          </span>
+                        </Show>
+                      </td>
+                      <td class="muted-text">
+                        {client.leaseExpires != null
+                          ? formatUptime(client.leaseExpires)
+                          : '—'}
+                      </td>
+                    </tr>
+                  )}
+                </For>
+              </Show>
             </tbody>
           </table>
         </div>

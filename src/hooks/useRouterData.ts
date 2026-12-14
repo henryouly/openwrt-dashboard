@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { batch, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import {
   createApUbusClient,
   createUbusClient,
@@ -275,222 +275,219 @@ function initialLiveAps(): ManagedApRuntime[] {
 }
 
 export function useRouterData(): UseRouterDataResult {
-  const defaults = useRef(getDefaultConnectionSettings()).current;
+  const defaults = getDefaultConnectionSettings();
 
-  const clientRef = useRef<UbusClient | null>(null);
-  const apClientsRef = useRef<Map<string, HttpUbusClient>>(new Map());
-  const prevCpuSnapshotRef = useRef<ProcStatCpuSnapshot | null>(null);
-  const prevWanCountersRef = useRef<{
+  let client: UbusClient | null = null;
+  const apClients = new Map<string, HttpUbusClient>();
+  let prevCpuSnapshot: ProcStatCpuSnapshot | null = null;
+  let prevWanCounters: {
     rx: number;
     tx: number;
     at: number;
-  } | null>(null);
-  const rebootingRef = useRef(false);
+  } | null = null;
+  let rebooting = false;
 
-  const [mode, setMode] = useState<UbusMode>(defaults.mode);
-  const [endpoint, setEndpoint] = useState<string>(defaults.endpoint);
-  const [username, setUsername] = useState<string>('root');
+  const [mode, setMode] = createSignal<UbusMode>(defaults.mode);
+  const [endpoint, setEndpoint] = createSignal<string>(defaults.endpoint);
+  const [username, setUsername] = createSignal<string>('root');
   const [connectionState, setConnectionState] =
-    useState<ConnectionState>('disconnected');
+    createSignal<ConnectionState>('disconnected');
 
-  const [board, setBoard] = useState<SystemBoardInfo | null>(null);
-  const [info, setInfo] = useState<SystemInfo | null>(null);
-  const [interfaces, setInterfaces] = useState<NetworkInterfaceStatus[]>([]);
-  const [devices, setDevices] = useState<NetworkDeviceStatusMap>({});
-  const [leases, setLeases] = useState<DhcpLeasesResponse>({ dhcp_leases: [] });
-  const [hints, setHints] = useState<HostHintsMap>({});
-  const [gatewayWifi, setGatewayWifi] = useState<WifiInterfaceSnapshot[]>([]);
-  const [aps, setAps] = useState<ManagedApRuntime[]>(() =>
+  const [board, setBoard] = createSignal<SystemBoardInfo | null>(null);
+  const [info, setInfo] = createSignal<SystemInfo | null>(null);
+  const [interfaces, setInterfaces] = createSignal<NetworkInterfaceStatus[]>([]);
+  const [devices, setDevices] = createSignal<NetworkDeviceStatusMap>({});
+  const [leases, setLeases] = createSignal<DhcpLeasesResponse>({ dhcp_leases: [] });
+  const [hints, setHints] = createSignal<HostHintsMap>({});
+  const [gatewayWifi, setGatewayWifi] = createSignal<WifiInterfaceSnapshot[]>([]);
+  const [aps, setAps] = createSignal<ManagedApRuntime[]>(
     defaults.mode === 'mock' ? [createMockSecondaryAp()] : initialLiveAps(),
   );
-  const [events, setEvents] = useState<ActivityEvent[]>([]);
+  const [events, setEvents] = createSignal<ActivityEvent[]>([]);
 
-  const [cpuPercent, setCpuPercent] = useState<number | null>(null);
-  const [cpuStatSupported, setCpuStatSupported] = useState<boolean>(true);
-  const [latestRxBytesPerSec, setLatestRxBytesPerSec] = useState<number>(0);
-  const [latestTxBytesPerSec, setLatestTxBytesPerSec] = useState<number>(0);
-  const [history, setHistory] = useState<TelemetrySample[]>([]);
+  const [cpuPercent, setCpuPercent] = createSignal<number | null>(null);
+  const [cpuStatSupported, setCpuStatSupported] = createSignal<boolean>(true);
+  const [latestRxBytesPerSec, setLatestRxBytesPerSec] = createSignal<number>(0);
+  const [latestTxBytesPerSec, setLatestTxBytesPerSec] = createSignal<number>(0);
+  const [history, setHistory] = createSignal<TelemetrySample[]>([]);
 
-  const [pollIntervalMs, setPollIntervalMs] = useState<number>(
+  const [pollIntervalMs, setPollIntervalMs] = createSignal<number>(
     defaults.pollIntervalMs,
   );
-  const [isPollingPaused, setIsPollingPaused] = useState<boolean>(false);
-  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [isPollingPaused, setIsPollingPaused] = createSignal<boolean>(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = createSignal<number | null>(null);
+  const [error, setError] = createSignal<string | null>(null);
+  const [statusMessage, setStatusMessage] = createSignal<string | null>(null);
 
-  const wan = useMemo(() => resolveWanSummary(interfaces), [interfaces]);
+  const wan = createMemo(() => resolveWanSummary(interfaces()));
 
-  const wifi = useMemo(() => {
-    const secondaryRadios = aps
+  const wifi = createMemo(() => {
+    const secondaryRadios = aps()
       .filter((ap) => ap.status === 'online')
       .flatMap((ap) => ap.wifi);
-    return [...gatewayWifi, ...secondaryRadios];
-  }, [gatewayWifi, aps]);
+    return [...gatewayWifi(), ...secondaryRadios];
+  });
 
-  const clients = useMemo(
-    () => buildClientsList(leases, hints, wifi, devices),
-    [leases, hints, wifi, devices],
+  const clients = createMemo(() =>
+    buildClientsList(leases(), hints(), wifi(), devices()),
   );
 
-  const pollSingleAp = useCallback(
-    async (ap: ManagedApRuntime, includeBoard: boolean): Promise<ManagedApRuntime> => {
-      const apClient = apClientsRef.current.get(ap.config.id);
-      if (!apClient || !apClient.isAuthenticated()) {
-        return ap;
+  const pollSingleAp = async (
+    ap: ManagedApRuntime,
+    includeBoard: boolean,
+  ): Promise<ManagedApRuntime> => {
+    const apClient = apClients.get(ap.config.id);
+    if (!apClient || !apClient.isAuthenticated()) {
+      return ap;
+    }
+
+    try {
+      const [apBoard, apInfo, apWifi] = await Promise.all([
+        includeBoard || !ap.board
+          ? apClient.getSystemBoard()
+          : Promise.resolve(ap.board),
+        apClient.getSystemInfo(),
+        apClient.getWifiSnapshots(),
+      ]);
+
+      const taggedWifi = apWifi.map((radio) => ({
+        ...radio,
+        apId: ap.config.id,
+        apName: ap.config.name,
+      }));
+
+      return {
+        ...ap,
+        status: 'online',
+        error: null,
+        board: apBoard,
+        info: apInfo,
+        wifi: taggedWifi,
+        lastUpdatedAt: Date.now(),
+      };
+    } catch (err) {
+      const isAuth = err instanceof UbusError && err.isAuthError;
+      if (isAuth) {
+        apClients.delete(ap.config.id);
+        removeApSession(ap.config.id);
       }
+      return {
+        ...ap,
+        status: isAuth ? 'disconnected' : 'error',
+        error:
+          err instanceof Error
+            ? err.message
+            : `Failed to poll ${ap.config.name}.`,
+        wifi: isAuth ? [] : ap.wifi,
+      };
+    }
+  };
 
-      try {
-        const [apBoard, apInfo, apWifi] = await Promise.all([
-          includeBoard || !ap.board
-            ? apClient.getSystemBoard()
-            : Promise.resolve(ap.board),
-          apClient.getSystemInfo(),
-          apClient.getWifiSnapshots(),
-        ]);
+  const fetchAll = async (includeBoard: boolean) => {
+    const activeClient = client;
+    if (!activeClient || !activeClient.isAuthenticated()) {
+      return;
+    }
 
-        const taggedWifi = apWifi.map((radio) => ({
-          ...radio,
-          apId: ap.config.id,
-          apName: ap.config.name,
-        }));
+    try {
+      const currentAps = aps();
+      const [
+        boardResult,
+        infoResult,
+        cpuSnapshot,
+        ifacesResult,
+        devsResult,
+        leasesResult,
+        hintsResult,
+        wifiResult,
+        eventsResult,
+        polledAps,
+      ] = await Promise.all([
+        includeBoard ? activeClient.getSystemBoard() : Promise.resolve(null),
+        activeClient.getSystemInfo(),
+        activeClient.readCpuStat(),
+        activeClient.getInterfaces(),
+        activeClient.getNetworkDevices(),
+        activeClient.getDhcpLeases(),
+        activeClient.getHostHints(),
+        activeClient.getWifiSnapshots(),
+        activeClient.getRecentEvents(),
+        activeClient.mode === 'live'
+          ? Promise.all(
+              currentAps.map((ap) => pollSingleAp(ap, includeBoard)),
+            )
+          : Promise.resolve(currentAps),
+      ]);
 
-        return {
-          ...ap,
-          status: 'online',
-          error: null,
-          board: apBoard,
-          info: apInfo,
-          wifi: taggedWifi,
-          lastUpdatedAt: Date.now(),
-        };
-      } catch (err) {
-        const isAuth = err instanceof UbusError && err.isAuthError;
-        if (isAuth) {
-          apClientsRef.current.delete(ap.config.id);
-          removeApSession(ap.config.id);
+      const now = Date.now();
+
+      let nextCpuPercent: number | null = null;
+      let nextCpuStatSupported = false;
+      if (cpuSnapshot) {
+        nextCpuStatSupported = true;
+        const previous = prevCpuSnapshot;
+        if (previous) {
+          const deltaTotal = cpuSnapshot.total - previous.total;
+          const deltaIdle = cpuSnapshot.idle - previous.idle;
+          if (deltaTotal > 0) {
+            nextCpuPercent = Math.min(
+              100,
+              Math.max(0, (1 - deltaIdle / deltaTotal) * 100),
+            );
+          }
         }
-        return {
-          ...ap,
-          status: isAuth ? 'disconnected' : 'error',
-          error:
-            err instanceof Error
-              ? err.message
-              : `Failed to poll ${ap.config.name}.`,
-          wifi: isAuth ? [] : ap.wifi,
+        prevCpuSnapshot = cpuSnapshot;
+      } else {
+        prevCpuSnapshot = null;
+      }
+
+      const wanSummary = resolveWanSummary(ifacesResult);
+      const wanDev = wanSummary.device ? devsResult[wanSummary.device] : null;
+      const stats = wanDev?.statistics;
+      let rxRate = 0;
+      let txRate = 0;
+
+      if (stats) {
+        const prev = prevWanCounters;
+        if (prev && now > prev.at) {
+          const dtSec = (now - prev.at) / 1000;
+          rxRate = Math.max(0, (stats.rx_bytes - prev.rx) / dtSec);
+          txRate = Math.max(0, (stats.tx_bytes - prev.tx) / dtSec);
+        }
+        prevWanCounters = {
+          rx: stats.rx_bytes,
+          tx: stats.tx_bytes,
+          at: now,
         };
       }
-    },
-    [],
-  );
 
-  const apsRef = useRef(aps);
-  apsRef.current = aps;
+      const allWifiNow = [
+        ...wifiResult,
+        ...polledAps
+          .filter((ap) => ap.status === 'online')
+          .flatMap((ap) => ap.wifi),
+      ];
+      const mergedClients = buildClientsList(
+        leasesResult,
+        hintsResult,
+        allWifiNow,
+        devsResult,
+      );
+      const memoryUsedPercent = computeMemoryUsedPercent(infoResult);
+      const load1m = decodeUbusLoad(infoResult.load[0]);
 
-  const fetchAll = useCallback(
-    async (includeBoard: boolean) => {
-      const client = clientRef.current;
-      if (!client || !client.isAuthenticated()) {
-        return;
-      }
-
-      try {
-        const [
-          boardResult,
-          infoResult,
-          cpuSnapshot,
-          ifacesResult,
-          devsResult,
-          leasesResult,
-          hintsResult,
-          wifiResult,
-          eventsResult,
-          polledAps,
-        ] = await Promise.all([
-          includeBoard ? client.getSystemBoard() : Promise.resolve(null),
-          client.getSystemInfo(),
-          client.readCpuStat(),
-          client.getInterfaces(),
-          client.getNetworkDevices(),
-          client.getDhcpLeases(),
-          client.getHostHints(),
-          client.getWifiSnapshots(),
-          client.getRecentEvents(),
-          client.mode === 'live'
-            ? Promise.all(
-                apsRef.current.map((ap) => pollSingleAp(ap, includeBoard)),
-              )
-            : Promise.resolve(apsRef.current),
-        ]);
-
+      batch(() => {
         if (boardResult) {
           setBoard(boardResult);
         }
-
-        const now = Date.now();
-
-        let nextCpuPercent: number | null = null;
-        if (cpuSnapshot) {
-          setCpuStatSupported(true);
-          const previous = prevCpuSnapshotRef.current;
-          if (previous) {
-            const deltaTotal = cpuSnapshot.total - previous.total;
-            const deltaIdle = cpuSnapshot.idle - previous.idle;
-            if (deltaTotal > 0) {
-              nextCpuPercent = Math.min(
-                100,
-                Math.max(0, (1 - deltaIdle / deltaTotal) * 100),
-              );
-            }
-          }
-          prevCpuSnapshotRef.current = cpuSnapshot;
-        } else {
-          setCpuStatSupported(false);
-          prevCpuSnapshotRef.current = null;
-        }
-
-        const wanSummary = resolveWanSummary(ifacesResult);
-        const wanDev = wanSummary.device ? devsResult[wanSummary.device] : null;
-        const stats = wanDev?.statistics;
-        let rxRate = 0;
-        let txRate = 0;
-
-        if (stats) {
-          const prev = prevWanCountersRef.current;
-          if (prev && now > prev.at) {
-            const dtSec = (now - prev.at) / 1000;
-            rxRate = Math.max(0, (stats.rx_bytes - prev.rx) / dtSec);
-            txRate = Math.max(0, (stats.tx_bytes - prev.tx) / dtSec);
-          }
-          prevWanCountersRef.current = {
-            rx: stats.rx_bytes,
-            tx: stats.tx_bytes,
-            at: now,
-          };
-        }
-
-        const allWifiNow = [
-          ...wifiResult,
-          ...polledAps
-            .filter((ap) => ap.status === 'online')
-            .flatMap((ap) => ap.wifi),
-        ];
-        const mergedClients = buildClientsList(
-          leasesResult,
-          hintsResult,
-          allWifiNow,
-          devsResult,
-        );
-        const memoryUsedPercent = computeMemoryUsedPercent(infoResult);
-        const load1m = decodeUbusLoad(infoResult.load[0]);
-
+        setCpuStatSupported(nextCpuStatSupported);
         setInfo(infoResult);
         setInterfaces(ifacesResult);
         setDevices(devsResult);
         setLeases(leasesResult);
         setHints(hintsResult);
         setGatewayWifi(wifiResult);
-        if (client.mode === 'live') {
+        if (activeClient.mode === 'live') {
           setAps(polledAps);
         }
         setEvents(eventsResult);
@@ -500,8 +497,8 @@ export function useRouterData(): UseRouterDataResult {
         setLastUpdatedAt(now);
         setError(null);
 
-        if (rebootingRef.current) {
-          rebootingRef.current = false;
+        if (rebooting) {
+          rebooting = false;
           setConnectionState('connected');
           setStatusMessage('Router is back online.');
         }
@@ -518,63 +515,66 @@ export function useRouterData(): UseRouterDataResult {
           };
           return [...prev, sample].slice(-MAX_HISTORY_SAMPLES);
         });
-      } catch (err) {
-        if (err instanceof UbusError && err.isAuthError) {
-          const wasRebooting = rebootingRef.current;
-          rebootingRef.current = false;
-          clearGatewaySession();
+      });
+    } catch (err) {
+      if (err instanceof UbusError && err.isAuthError) {
+        const wasRebooting = rebooting;
+        rebooting = false;
+        clearGatewaySession();
+        batch(() => {
           setConnectionState('disconnected');
           setError(
             wasRebooting
               ? 'Router finished rebooting and cleared the previous session. Please sign in again.'
               : err.message,
           );
-          return;
-        }
-
-        const message =
-          err instanceof Error ? err.message : 'Failed to fetch router data.';
-        setError(message);
+        });
+        return;
       }
-    },
-    [pollSingleAp],
-  );
 
-  const connect = useCallback(
-    async (params: ConnectParams) => {
-      if (clientRef.current) {
-        await clientRef.current.logout();
-      }
-      for (const apClient of apClientsRef.current.values()) {
-        await apClient.logout();
-      }
-      apClientsRef.current.clear();
+      const message =
+        err instanceof Error ? err.message : 'Failed to fetch router data.';
+      setError(message);
+    }
+  };
 
-      rebootingRef.current = false;
-      prevCpuSnapshotRef.current = null;
-      prevWanCountersRef.current = null;
+  const connect = async (params: ConnectParams) => {
+    if (client) {
+      await client.logout();
+    }
+    for (const apClient of apClients.values()) {
+      await apClient.logout();
+    }
+    apClients.clear();
+
+    rebooting = false;
+    prevCpuSnapshot = null;
+    prevWanCounters = null;
+    batch(() => {
       setConnectionState('connecting');
       setError(null);
       setStatusMessage(null);
       setMode(params.mode);
       setEndpoint(params.endpoint);
       setUsername(params.username);
+    });
 
-      const client = createUbusClient(params.mode, params.endpoint);
+    const nextClient = createUbusClient(params.mode, params.endpoint);
 
-      try {
-        const session = await client.login(params.username, params.password);
-        clientRef.current = client;
-        if (params.mode === 'live') {
-          saveGatewaySession({
-            mode: 'live',
-            endpoint: params.endpoint,
-            username: params.username,
-            sessionId: session.ubus_rpc_session,
-          });
-        } else {
-          clearGatewaySession();
-        }
+    try {
+      const session = await nextClient.login(params.username, params.password);
+      client = nextClient;
+      if (params.mode === 'live') {
+        saveGatewaySession({
+          mode: 'live',
+          endpoint: params.endpoint,
+          username: params.username,
+          sessionId: session.ubus_rpc_session,
+        });
+      } else {
+        clearGatewaySession();
+      }
+      batch(() => {
         setHistory([]);
         setCpuPercent(null);
         setLatestRxBytesPerSec(0);
@@ -589,18 +589,19 @@ export function useRouterData(): UseRouterDataResult {
             if (sid) {
               const apClient = createApUbusClient(ap.config);
               apClient.restoreSession(sid);
-              apClientsRef.current.set(ap.config.id, apClient);
+              apClients.set(ap.config.id, apClient);
               return { ...ap, status: 'connecting' as const };
             }
             return ap;
           });
-          apsRef.current = restoredAps;
           setAps(restoredAps);
         }
         setConnectionState('connected');
-        await fetchAll(true);
-      } catch (err) {
-        clientRef.current = null;
+      });
+      await fetchAll(true);
+    } catch (err) {
+      client = null;
+      batch(() => {
         setConnectionState('disconnected');
         setBoard(null);
         setInfo(null);
@@ -609,144 +610,139 @@ export function useRouterData(): UseRouterDataResult {
             ? err.message
             : 'Failed to authenticate with router.',
         );
-      }
-    },
-    [fetchAll],
-  );
+      });
+    }
+  };
 
-  const disconnect = useCallback(async () => {
-    rebootingRef.current = false;
-    prevCpuSnapshotRef.current = null;
-    prevWanCountersRef.current = null;
+  const disconnect = async () => {
+    rebooting = false;
+    prevCpuSnapshot = null;
+    prevWanCounters = null;
     clearGatewaySession();
     clearApSessions();
-    if (clientRef.current) {
-      await clientRef.current.logout();
-      clientRef.current = null;
+    if (client) {
+      await client.logout();
+      client = null;
     }
-    for (const apClient of apClientsRef.current.values()) {
+    for (const apClient of apClients.values()) {
       await apClient.logout();
     }
-    apClientsRef.current.clear();
-    setConnectionState('disconnected');
-    setBoard(null);
-    setInfo(null);
-    setInterfaces([]);
-    setDevices({});
-    setLeases({ dhcp_leases: [] });
-    setHints({});
-    setGatewayWifi([]);
-    setEvents([]);
-    setCpuPercent(null);
-    setHistory([]);
-    setLastUpdatedAt(null);
-    setError(null);
-    setStatusMessage(null);
-  }, []);
+    apClients.clear();
+    batch(() => {
+      setConnectionState('disconnected');
+      setBoard(null);
+      setInfo(null);
+      setInterfaces([]);
+      setDevices({});
+      setLeases({ dhcp_leases: [] });
+      setHints({});
+      setGatewayWifi([]);
+      setEvents([]);
+      setCpuPercent(null);
+      setHistory([]);
+      setLastUpdatedAt(null);
+      setError(null);
+      setStatusMessage(null);
+    });
+  };
 
-  const addAp = useCallback(
-    async (params: AddApParams) => {
-      const normalizedUrl = normalizeApUbusUrl(params.url);
-      if (!normalizedUrl) {
-        throw new Error('Access point URL is required.');
-      }
+  const addAp = async (params: AddApParams) => {
+    const normalizedUrl = normalizeApUbusUrl(params.url);
+    if (!normalizedUrl) {
+      throw new Error('Access point URL is required.');
+    }
 
-      const config: ManagedApConfig = {
-        id: `ap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: params.name.trim() || normalizedUrl,
-        url: normalizedUrl,
-        username: params.username.trim() || 'root',
-        useDevProxy: params.useDevProxy,
-      };
+    const config: ManagedApConfig = {
+      id: `ap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: params.name.trim() || normalizedUrl,
+      url: normalizedUrl,
+      username: params.username.trim() || 'root',
+      useDevProxy: params.useDevProxy,
+    };
 
-      if (mode === 'mock') {
-        const mockAp: ManagedApRuntime = {
-          ...createMockSecondaryAp(),
-          config,
-          wifi: [],
-        };
-        setAps((prev) => [...prev, mockAp]);
-        return;
-      }
-
-      const apClient = createApUbusClient(config);
-      const apSession = await apClient.login(config.username, params.password);
-      apClientsRef.current.set(config.id, apClient);
-      saveApSession(config.id, apSession.ubus_rpc_session);
-
-      const saved = [...loadSavedAps(), config];
-      saveAps(saved);
-
-      const draftRuntime: ManagedApRuntime = {
+    if (mode() === 'mock') {
+      const mockAp: ManagedApRuntime = {
+        ...createMockSecondaryAp(),
         config,
-        status: 'connecting',
-        error: null,
-        board: null,
-        info: null,
         wifi: [],
-        lastUpdatedAt: null,
       };
+      setAps((prev) => [...prev, mockAp]);
+      return;
+    }
 
-      const hydrated = await pollSingleAp(draftRuntime, true);
-      setAps((prev) => [...prev, hydrated]);
-    },
-    [mode, pollSingleAp],
-  );
+    const apClient = createApUbusClient(config);
+    const apSession = await apClient.login(config.username, params.password);
+    apClients.set(config.id, apClient);
+    saveApSession(config.id, apSession.ubus_rpc_session);
 
-  const connectAp = useCallback(
-    async (apId: string, password: string) => {
-      const target = apsRef.current.find((a) => a.config.id === apId);
-      if (!target) return;
+    const saved = [...loadSavedAps(), config];
+    saveAps(saved);
 
-      if (mode === 'mock') {
-        setAps((prev) =>
-          prev.map((ap) =>
-            ap.config.id === apId ? { ...ap, status: 'online', error: null } : ap,
-          ),
-        );
-        return;
-      }
+    const draftRuntime: ManagedApRuntime = {
+      config,
+      status: 'connecting',
+      error: null,
+      board: null,
+      info: null,
+      wifi: [],
+      lastUpdatedAt: null,
+    };
 
+    const hydrated = await pollSingleAp(draftRuntime, true);
+    setAps((prev) => [...prev, hydrated]);
+  };
+
+  const connectAp = async (apId: string, password: string) => {
+    const target = aps().find((a) => a.config.id === apId);
+    if (!target) return;
+
+    if (mode() === 'mock') {
+      setAps((prev) =>
+        prev.map((ap) =>
+          ap.config.id === apId ? { ...ap, status: 'online', error: null } : ap,
+        ),
+      );
+      return;
+    }
+
+    setAps((prev) =>
+      prev.map((ap) =>
+        ap.config.id === apId
+          ? { ...ap, status: 'connecting', error: null }
+          : ap,
+      ),
+    );
+
+    const apClient = createApUbusClient(target.config);
+    try {
+      const apSession = await apClient.login(target.config.username, password);
+      apClients.set(apId, apClient);
+      saveApSession(apId, apSession.ubus_rpc_session);
+      const hydrated = await pollSingleAp(target, true);
+      setAps((prev) =>
+        prev.map((ap) => (ap.config.id === apId ? hydrated : ap)),
+      );
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : `Could not connect to ${target.config.name}.`;
       setAps((prev) =>
         prev.map((ap) =>
           ap.config.id === apId
-            ? { ...ap, status: 'connecting', error: null }
+            ? { ...ap, status: 'error', error: message }
             : ap,
         ),
       );
+      throw err;
+    }
+  };
 
-      const apClient = createApUbusClient(target.config);
-      try {
-        const apSession = await apClient.login(target.config.username, password);
-        apClientsRef.current.set(apId, apClient);
-        saveApSession(apId, apSession.ubus_rpc_session);
-        const hydrated = await pollSingleAp(target, true);
-        setAps((prev) =>
-          prev.map((ap) => (ap.config.id === apId ? hydrated : ap)),
-        );
-      } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : `Could not connect to ${target.config.name}.`;
-        setAps((prev) =>
-          prev.map((ap) =>
-            ap.config.id === apId
-              ? { ...ap, status: 'error', error: message }
-              : ap,
-          ),
-        );
-        throw err;
-      }
-    },
-    [mode, pollSingleAp],
-  );
-
-  const disconnectAp = useCallback(async (apId: string) => {
-    const existing = apClientsRef.current.get(apId);
+  const disconnectAp = async (apId: string) => {
+    const existing = apClients.get(apId);
     if (existing) {
       await existing.logout();
-      apClientsRef.current.delete(apId);
+      apClients.delete(apId);
     }
     removeApSession(apId);
     setAps((prev) =>
@@ -756,29 +752,26 @@ export function useRouterData(): UseRouterDataResult {
           : ap,
       ),
     );
-  }, []);
+  };
 
-  const removeAp = useCallback(
-    async (apId: string) => {
-      const existing = apClientsRef.current.get(apId);
-      if (existing) {
-        await existing.logout();
-        apClientsRef.current.delete(apId);
-      }
-      removeApSession(apId);
-      if (mode === 'live') {
-        saveAps(loadSavedAps().filter((a) => a.id !== apId));
-      }
-      setAps((prev) => prev.filter((ap) => ap.config.id !== apId));
-    },
-    [mode],
-  );
+  const removeAp = async (apId: string) => {
+    const existing = apClients.get(apId);
+    if (existing) {
+      await existing.logout();
+      apClients.delete(apId);
+    }
+    removeApSession(apId);
+    if (mode() === 'live') {
+      saveAps(loadSavedAps().filter((a) => a.id !== apId));
+    }
+    setAps((prev) => prev.filter((ap) => ap.config.id !== apId));
+  };
 
-  const rebootAp = useCallback(async (apId: string) => {
-    const apClient = apClientsRef.current.get(apId);
+  const rebootAp = async (apId: string) => {
+    const apClient = apClients.get(apId);
     if (apClient && apClient.isAuthenticated()) {
       await apClient.reboot();
-      apClientsRef.current.delete(apId);
+      apClients.delete(apId);
     }
     removeApSession(apId);
     setAps((prev) =>
@@ -793,48 +786,54 @@ export function useRouterData(): UseRouterDataResult {
           : ap,
       ),
     );
-  }, []);
+  };
 
-  const refreshNow = useCallback(async () => {
-    await fetchAll(board === null);
-  }, [board, fetchAll]);
+  const refreshNow = async () => {
+    await fetchAll(board() === null);
+  };
 
-  const triggerReboot = useCallback(async () => {
-    const client = clientRef.current;
-    if (!client || !client.isAuthenticated()) {
+  const triggerReboot = async () => {
+    const activeClient = client;
+    if (!activeClient || !activeClient.isAuthenticated()) {
       return;
     }
 
-    setError(null);
-    setStatusMessage('Sending reboot command to router...');
+    batch(() => {
+      setError(null);
+      setStatusMessage('Sending reboot command to router...');
+    });
 
     try {
-      await client.reboot();
-      rebootingRef.current = true;
-      prevCpuSnapshotRef.current = null;
-      prevWanCountersRef.current = null;
-      setConnectionState('rebooting');
-      setStatusMessage(
-        'Reboot initiated. Waiting for the router to come back online...',
-      );
+      await activeClient.reboot();
+      rebooting = true;
+      prevCpuSnapshot = null;
+      prevWanCounters = null;
+      batch(() => {
+        setConnectionState('rebooting');
+        setStatusMessage(
+          'Reboot initiated. Waiting for the router to come back online...',
+        );
+      });
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to reboot the router.',
-      );
-      setStatusMessage(null);
+      batch(() => {
+        setError(
+          err instanceof Error ? err.message : 'Failed to reboot the router.',
+        );
+        setStatusMessage(null);
+      });
     }
-  }, []);
+  };
 
-  const togglePollingPaused = useCallback(() => {
+  const togglePollingPaused = () => {
     setIsPollingPaused((prev) => !prev);
-  }, []);
+  };
 
-  useEffect(() => {
+  onMount(() => {
     const savedGw = loadGatewaySession();
     if (savedGw && savedGw.mode === 'live') {
-      const client = new HttpUbusClient(savedGw.endpoint);
-      client.restoreSession(savedGw.sessionId);
-      clientRef.current = client;
+      const nextClient = new HttpUbusClient(savedGw.endpoint);
+      nextClient.restoreSession(savedGw.sessionId);
+      client = nextClient;
 
       const savedApSessions = loadApSessions();
       const restoredAps = initialLiveAps().map((ap) => {
@@ -842,18 +841,19 @@ export function useRouterData(): UseRouterDataResult {
         if (sid) {
           const apClient = createApUbusClient(ap.config);
           apClient.restoreSession(sid);
-          apClientsRef.current.set(ap.config.id, apClient);
+          apClients.set(ap.config.id, apClient);
           return { ...ap, status: 'connecting' as const };
         }
         return ap;
       });
 
-      apsRef.current = restoredAps;
-      setMode('live');
-      setEndpoint(savedGw.endpoint);
-      setUsername(savedGw.username);
-      setAps(restoredAps);
-      setConnectionState('connected');
+      batch(() => {
+        setMode('live');
+        setEndpoint(savedGw.endpoint);
+        setUsername(savedGw.username);
+        setAps(restoredAps);
+        setConnectionState('connected');
+      });
       void fetchAll(true);
       return;
     }
@@ -866,12 +866,15 @@ export function useRouterData(): UseRouterDataResult {
         password: '',
       });
     }
-  }, [connect, defaults.endpoint, defaults.mode, fetchAll]);
+  });
 
-  useEffect(() => {
+  createEffect(() => {
+    const state = connectionState();
+    const paused = isPollingPaused();
+    const intervalMs = pollIntervalMs();
+
     const shouldPoll =
-      (connectionState === 'connected' && !isPollingPaused) ||
-      connectionState === 'rebooting';
+      (state === 'connected' && !paused) || state === 'rebooting';
 
     if (!shouldPoll) {
       return;
@@ -879,38 +882,86 @@ export function useRouterData(): UseRouterDataResult {
 
     const timer = window.setInterval(() => {
       void fetchAll(false);
-    }, pollIntervalMs);
+    }, intervalMs);
 
-    return () => {
+    onCleanup(() => {
       window.clearInterval(timer);
-    };
-  }, [connectionState, isPollingPaused, pollIntervalMs, fetchAll]);
+    });
+  });
 
   return {
-    mode,
-    endpoint,
-    username,
-    connectionState,
-    board,
-    info,
-    interfaces,
-    devices,
-    gatewayWifi,
-    wifi,
-    aps,
-    clients,
-    events,
-    wan,
-    cpuPercent,
-    cpuStatSupported,
-    latestRxBytesPerSec,
-    latestTxBytesPerSec,
-    history,
-    pollIntervalMs,
-    isPollingPaused,
-    lastUpdatedAt,
-    error,
-    statusMessage,
+    get mode() {
+      return mode();
+    },
+    get endpoint() {
+      return endpoint();
+    },
+    get username() {
+      return username();
+    },
+    get connectionState() {
+      return connectionState();
+    },
+    get board() {
+      return board();
+    },
+    get info() {
+      return info();
+    },
+    get interfaces() {
+      return interfaces();
+    },
+    get devices() {
+      return devices();
+    },
+    get gatewayWifi() {
+      return gatewayWifi();
+    },
+    get wifi() {
+      return wifi();
+    },
+    get aps() {
+      return aps();
+    },
+    get clients() {
+      return clients();
+    },
+    get events() {
+      return events();
+    },
+    get wan() {
+      return wan();
+    },
+    get cpuPercent() {
+      return cpuPercent();
+    },
+    get cpuStatSupported() {
+      return cpuStatSupported();
+    },
+    get latestRxBytesPerSec() {
+      return latestRxBytesPerSec();
+    },
+    get latestTxBytesPerSec() {
+      return latestTxBytesPerSec();
+    },
+    get history() {
+      return history();
+    },
+    get pollIntervalMs() {
+      return pollIntervalMs();
+    },
+    get isPollingPaused() {
+      return isPollingPaused();
+    },
+    get lastUpdatedAt() {
+      return lastUpdatedAt();
+    },
+    get error() {
+      return error();
+    },
+    get statusMessage() {
+      return statusMessage();
+    },
     setPollIntervalMs,
     togglePollingPaused,
     connect,

@@ -1,6 +1,6 @@
 # OpenWRT Dashboard
 
-A lightweight TypeScript + Vite + React frontend for monitoring and managing an OpenWRT gateway and multiple OpenWRT dumb access points directly over OpenWRT's `/ubus` JSON-RPC API, with a built-in mock driver for local development.
+A lightweight TypeScript + Vite + SolidJS frontend for monitoring and managing an OpenWRT gateway and multiple OpenWRT dumb access points directly over OpenWRT's `/ubus` JSON-RPC API, with a built-in mock driver for local development.
 
 ## Features
 

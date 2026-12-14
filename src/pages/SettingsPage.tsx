@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { createSignal, For, Show } from 'solid-js';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { IconExternal, IconPower, IconRouter } from '../components/Icons';
 import { UseRouterDataResult } from '../hooks/useRouterData';
@@ -22,123 +22,121 @@ const LUCI_LINKS = [
   { href: '/cgi-bin/luci/', label: 'Full LuCI Admin' },
 ];
 
-export function SettingsPage({ data }: SettingsPageProps) {
-  const {
-    board,
-    info,
-    cpuPercent,
-    cpuStatSupported,
-    connectionState,
-    endpoint,
-    mode,
-    lastUpdatedAt,
-    triggerReboot,
-    refreshNow,
-  } = data;
+export function SettingsPage(props: SettingsPageProps) {
+  const [confirmRebootOpen, setConfirmRebootOpen] = createSignal(false);
 
-  const [confirmRebootOpen, setConfirmRebootOpen] = useState(false);
-
-  const memTotal = info?.memory.total ?? 0;
-  const memAvailable = info
-    ? info.memory.available > 0
+  const memTotal = () => props.data.info?.memory.total ?? 0;
+  const memAvailable = () => {
+    const info = props.data.info;
+    if (!info) return 0;
+    return info.memory.available > 0
       ? info.memory.available
-      : info.memory.free + info.memory.buffered + info.memory.cached
-    : 0;
-  const memUsed = Math.max(0, memTotal - memAvailable);
+      : info.memory.free + info.memory.buffered + info.memory.cached;
+  };
+  const memUsed = () => Math.max(0, memTotal() - memAvailable());
 
   return (
-    <div className="page">
-      <div className="page-header">
+    <div class="page">
+      <div class="page-header">
         <div>
-          <h1 className="page-title">Settings &amp; System</h1>
-          <p className="page-subtitle">
+          <h1 class="page-title">Settings &amp; System</h1>
+          <p class="page-subtitle">
             Hardware details, telemetry breakdown, router power controls, and LuCI shortcuts.
           </p>
         </div>
       </div>
 
-      <div className="settings-layout">
-        <aside className="settings-nav" aria-label="Settings sections">
-          <div className="settings-nav-heading">Router</div>
-          <div className="settings-nav-item active">System Overview</div>
+      <div class="settings-layout">
+        <aside class="settings-nav" aria-label="Settings sections">
+          <div class="settings-nav-heading">Router</div>
+          <div class="settings-nav-item active">System Overview</div>
 
-          <div className="settings-nav-heading">Advanced (LuCI)</div>
-          {LUCI_LINKS.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="settings-nav-item muted-text"
-            >
-              <span>{link.label}</span>
-              <IconExternal size={13} />
-            </a>
-          ))}
+          <div class="settings-nav-heading">Advanced (LuCI)</div>
+          <For each={LUCI_LINKS}>
+            {(link) => (
+              <a
+                href={link.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="settings-nav-item muted-text"
+              >
+                <span>{link.label}</span>
+                <IconExternal size={13} />
+              </a>
+            )}
+          </For>
         </aside>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <section className="card">
-            <div className="card-header">
-              <h3 className="card-title">
-                <span className="card-title-icon">
+        <div style={{ display: 'flex', 'flex-direction': 'column', gap: '16px' }}>
+          <section class="card">
+            <div class="card-header">
+              <h3 class="card-title">
+                <span class="card-title-icon">
                   <IconRouter size={14} />
                 </span>
                 System Hardware &amp; Firmware
               </h3>
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => void refreshNow()}
+                class="btn btn-secondary btn-sm"
+                onClick={() => void props.data.refreshNow()}
               >
                 Refresh Now
               </button>
             </div>
-            <div className="card-body">
-              <dl className="spec-grid">
+            <div class="card-body">
+              <dl class="spec-grid">
                 <div>
                   <dt>Hostname</dt>
-                  <dd>{board?.hostname ?? '—'}</dd>
+                  <dd>{props.data.board?.hostname ?? '—'}</dd>
                 </div>
                 <div>
                   <dt>Model</dt>
-                  <dd>{board?.model ?? '—'}</dd>
+                  <dd>{props.data.board?.model ?? '—'}</dd>
                 </div>
                 <div>
                   <dt>Firmware</dt>
-                  <dd>{board?.release.description ?? '—'}</dd>
+                  <dd>{props.data.board?.release.description ?? '—'}</dd>
                 </div>
                 <div>
                   <dt>Kernel</dt>
-                  <dd>{board?.kernel ?? '—'}</dd>
+                  <dd>{props.data.board?.kernel ?? '—'}</dd>
                 </div>
                 <div>
                   <dt>Target</dt>
-                  <dd className="mono">{board?.release.target ?? '—'}</dd>
+                  <dd class="mono">{props.data.board?.release.target ?? '—'}</dd>
                 </div>
                 <div>
                   <dt>Architecture</dt>
-                  <dd>{board?.system ?? '—'}</dd>
+                  <dd>{props.data.board?.system ?? '—'}</dd>
                 </div>
                 <div>
                   <dt>Router Time</dt>
-                  <dd>{info ? formatLocalTime(info.localtime) : '—'}</dd>
+                  <dd>
+                    {props.data.info
+                      ? formatLocalTime(props.data.info.localtime)
+                      : '—'}
+                  </dd>
                 </div>
                 <div>
                   <dt>Uptime</dt>
-                  <dd>{info ? formatUptime(info.uptime) : '—'}</dd>
+                  <dd>
+                    {props.data.info ? formatUptime(props.data.info.uptime) : '—'}
+                  </dd>
                 </div>
                 <div>
                   <dt>Connection</dt>
-                  <dd className="mono">
-                    {mode === 'mock' ? 'Mock Simulator' : endpoint}
+                  <dd class="mono">
+                    {props.data.mode === 'mock'
+                      ? 'Mock Simulator'
+                      : props.data.endpoint}
                   </dd>
                 </div>
                 <div>
                   <dt>Last Polled</dt>
                   <dd>
-                    {lastUpdatedAt
-                      ? new Date(lastUpdatedAt).toLocaleTimeString()
+                    {props.data.lastUpdatedAt
+                      ? new Date(props.data.lastUpdatedAt).toLocaleTimeString()
                       : '—'}
                   </dd>
                 </div>
@@ -146,91 +144,101 @@ export function SettingsPage({ data }: SettingsPageProps) {
             </div>
           </section>
 
-          <section className="card">
-            <div className="card-header">
-              <h3 className="card-title">Resources &amp; Storage</h3>
+          <section class="card">
+            <div class="card-header">
+              <h3 class="card-title">Resources &amp; Storage</h3>
             </div>
-            <div className="card-body">
-              <dl className="spec-grid">
+            <div class="card-body">
+              <dl class="spec-grid">
                 <div>
                   <dt>CPU Usage</dt>
-                  <dd>{cpuStatSupported ? formatPercent(cpuPercent) : 'N/A (/proc/stat ACL)'}</dd>
+                  <dd>
+                    {props.data.cpuStatSupported
+                      ? formatPercent(props.data.cpuPercent)
+                      : 'N/A (/proc/stat ACL)'}
+                  </dd>
                 </div>
                 <div>
                   <dt>Load Average (1 / 5 / 15m)</dt>
-                  <dd className="mono">
-                    {info
-                      ? `${formatLoad(info.load[0])} / ${formatLoad(info.load[1])} / ${formatLoad(info.load[2])}`
+                  <dd class="mono">
+                    {props.data.info
+                      ? `${formatLoad(props.data.info.load[0])} / ${formatLoad(props.data.info.load[1])} / ${formatLoad(props.data.info.load[2])}`
                       : '—'}
                   </dd>
                 </div>
                 <div>
                   <dt>Memory Used</dt>
                   <dd>
-                    {formatBytes(memUsed)} / {formatBytes(memTotal)}
+                    {formatBytes(memUsed())} / {formatBytes(memTotal())}
                   </dd>
                 </div>
                 <div>
                   <dt>Memory Available / Cached</dt>
                   <dd>
-                    {formatBytes(memAvailable)} /{' '}
-                    {formatBytes(info?.memory.cached ?? 0)}
+                    {formatBytes(memAvailable())} /{' '}
+                    {formatBytes(props.data.info?.memory.cached ?? 0)}
                   </dd>
                 </div>
-                {info?.root && (
-                  <div>
-                    <dt>Root Storage (/)</dt>
-                    <dd>
-                      {formatBytes(info.root.used)} / {formatBytes(info.root.total)}{' '}
-                      ({formatBytes(info.root.free)} free)
-                    </dd>
-                  </div>
-                )}
-                {info?.tmp && (
-                  <div>
-                    <dt>Temp (/tmp)</dt>
-                    <dd>
-                      {formatBytes(info.tmp.used)} / {formatBytes(info.tmp.total)}
-                    </dd>
-                  </div>
-                )}
+                <Show when={props.data.info?.root}>
+                  {(root) => (
+                    <div>
+                      <dt>Root Storage (/)</dt>
+                      <dd>
+                        {formatBytes(root().used)} / {formatBytes(root().total)}{' '}
+                        ({formatBytes(root().free)} free)
+                      </dd>
+                    </div>
+                  )}
+                </Show>
+                <Show when={props.data.info?.tmp}>
+                  {(tmp) => (
+                    <div>
+                      <dt>Temp (/tmp)</dt>
+                      <dd>
+                        {formatBytes(tmp().used)} / {formatBytes(tmp().total)}
+                      </dd>
+                    </div>
+                  )}
+                </Show>
               </dl>
             </div>
           </section>
 
-          <section className="card">
-            <div className="card-header">
-              <h3 className="card-title">
-                <span className="card-title-icon">
+          <section class="card">
+            <div class="card-header">
+              <h3 class="card-title">
+                <span class="card-title-icon">
                   <IconPower size={14} />
                 </span>
                 Power &amp; Maintenance
               </h3>
             </div>
             <div
-              className="card-body"
+              class="card-body"
               style={{
                 display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
+                'flex-wrap': 'wrap',
+                'align-items': 'center',
+                'justify-content': 'space-between',
+                gap: '12px',
               }}
             >
               <div>
                 <strong>Reboot Router</strong>
-                <div className="muted-text">
-                  Gracefully restart {board?.hostname ?? 'your router'}. Active
+                <div class="muted-text">
+                  Gracefully restart {props.data.board?.hostname ?? 'your router'}. Active
                   connections will drop briefly while it comes back online.
                 </div>
               </div>
               <button
                 type="button"
-                className="btn btn-danger"
-                disabled={connectionState === 'rebooting'}
+                class="btn btn-danger"
+                disabled={props.data.connectionState === 'rebooting'}
                 onClick={() => setConfirmRebootOpen(true)}
               >
-                {connectionState === 'rebooting' ? 'Rebooting…' : 'Reboot Router'}
+                {props.data.connectionState === 'rebooting'
+                  ? 'Rebooting…'
+                  : 'Reboot Router'}
               </button>
             </div>
           </section>
@@ -238,15 +246,15 @@ export function SettingsPage({ data }: SettingsPageProps) {
       </div>
 
       <ConfirmDialog
-        open={confirmRebootOpen}
-        title={`Reboot ${board?.hostname ?? 'router'}?`}
+        open={confirmRebootOpen()}
+        title={`Reboot ${props.data.board?.hostname ?? 'router'}?`}
         description="Rebooting will temporarily interrupt all wired and Wi-Fi connections until OpenWRT finishes starting up."
         confirmLabel="Reboot Now"
         danger
         onCancel={() => setConfirmRebootOpen(false)}
         onConfirm={() => {
           setConfirmRebootOpen(false);
-          void triggerReboot();
+          void props.data.triggerReboot();
         }}
       />
     </div>

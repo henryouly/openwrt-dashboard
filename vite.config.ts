@@ -1,7 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { defineConfig, loadEnv, Plugin } from 'vite';
-import react from '@vitejs/plugin-react';
+import solid from 'vite-plugin-solid';
 
 /**
  * Dev-only dynamic proxy for secondary OpenWRT APs configured in the UI.
@@ -108,7 +108,7 @@ export default defineConfig(({ mode }) => {
   const routerTarget = env.OPENWRT_PROXY_TARGET || 'http://192.168.1.1';
 
   return {
-    plugins: [react(), dynamicApProxyPlugin()],
+    plugins: [solid(), dynamicApProxyPlugin()],
     server: {
       port: 5173,
       proxy: {

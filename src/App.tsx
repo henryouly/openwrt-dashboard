@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { createMemo, createSignal, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
 import { LoginPage } from './components/LoginPage';
 import { NavRoute, Shell } from './components/Shell';
 import { useRouterData } from './hooks/useRouterData';
@@ -33,124 +33,133 @@ function readRouteFromHash(): NavRoute {
 
 export function App() {
   const data = useRouterData();
-  const [route, setRoute] = useState<NavRoute>(() => readRouteFromHash());
-  const [clientFilter, setClientFilter] = useState<'all' | 'wifi' | 'wired'>(
+  const [route, setRoute] = createSignal<NavRoute>(readRouteFromHash());
+  const [clientFilter, setClientFilter] = createSignal<'all' | 'wifi' | 'wired'>(
     'all',
   );
 
-  useEffect(() => {
+  onMount(() => {
     const onHashChange = () => setRoute(readRouteFromHash());
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+    onCleanup(() => window.removeEventListener('hashchange', onHashChange));
+  });
 
-  const navigate = useCallback(
-    (nextRoute: NavRoute, nextClientFilter?: 'all' | 'wifi' | 'wired') => {
-      if (nextClientFilter) {
-        setClientFilter(nextClientFilter);
-      }
-      setRoute(nextRoute);
-      window.location.hash = nextRoute === 'dashboard' ? '#/' : `#/${nextRoute}`;
-    },
-    [],
-  );
+  const navigate = (
+    nextRoute: NavRoute,
+    nextClientFilter?: 'all' | 'wifi' | 'wired',
+  ) => {
+    if (nextClientFilter) {
+      setClientFilter(nextClientFilter);
+    }
+    setRoute(nextRoute);
+    window.location.hash = nextRoute === 'dashboard' ? '#/' : `#/${nextRoute}`;
+  };
 
-  const handleSwitchMode = useCallback(
-    (nextMode: UbusMode) => {
-      if (nextMode === 'mock') {
-        void data.connect({
-          mode: 'mock',
-          endpoint: data.endpoint,
-          username: 'root',
-          password: '',
-        });
-      } else {
-        void data.disconnect();
-      }
-    },
-    [data],
-  );
+  const handleSwitchMode = (nextMode: UbusMode) => {
+    if (nextMode === 'mock') {
+      void data.connect({
+        mode: 'mock',
+        endpoint: data.endpoint,
+        username: 'root',
+        password: '',
+      });
+    } else {
+      void data.disconnect();
+    }
+  };
 
-  if (
+  const showLogin = () =>
     data.connectionState === 'disconnected' ||
-    (data.connectionState === 'connecting' && !data.board)
-  ) {
-    return (
-      <LoginPage
-        defaultEndpoint={data.endpoint}
-        defaultUsername={data.username}
-        busy={data.connectionState === 'connecting'}
-        error={data.error}
-        onConnect={data.connect}
-      />
-    );
-  }
+    (data.connectionState === 'connecting' && !data.board);
 
-  const alertCount = data.events.filter(
-    (e) => e.severity === 'warn' || e.severity === 'bad',
-  ).length;
+  const alertCount = createMemo(
+    () =>
+      data.events.filter((e) => e.severity === 'warn' || e.severity === 'bad')
+        .length,
+  );
 
   return (
-    <Shell
-      route={route}
-      onNavigate={navigate}
-      mode={data.mode}
-      username={data.username}
-      connectionState={data.connectionState}
-      board={data.board}
-      wan={data.wan}
-      clients={data.clients}
-      alertCount={alertCount}
-      pollIntervalMs={data.pollIntervalMs}
-      isPollingPaused={data.isPollingPaused}
-      onPollIntervalChange={data.setPollIntervalMs}
-      onTogglePause={data.togglePollingPaused}
-      onSwitchMode={handleSwitchMode}
-      onLogout={() => void data.disconnect()}
-    >
-      {data.statusMessage && (
-        <div
-          className="banner banner-info"
-          role="status"
-          style={{ maxWidth: 1280, margin: '0 auto 14px' }}
-        >
-          {data.statusMessage}
-        </div>
-      )}
-
-      {data.error && (
-        <div
-          className="banner banner-bad"
-          role="alert"
-          style={{ maxWidth: 1280, margin: '0 auto 14px' }}
-        >
-          {data.error}
-        </div>
-      )}
-
-      {route === 'dashboard' && (
-        <DashboardPage data={data} onNavigate={navigate} />
-      )}
-      {route === 'topology' && (
-        <TopologyPage data={data} onNavigate={navigate} />
-      )}
-      {route === 'devices' && <DevicesPage data={data} />}
-      {route === 'clients' && (
-        <ClientsPage
-          clients={data.clients}
-          filter={clientFilter}
-          onFilterChange={setClientFilter}
+    <Show
+      when={!showLogin()}
+      fallback={
+        <LoginPage
+          defaultEndpoint={data.endpoint}
+          defaultUsername={data.username}
+          busy={data.connectionState === 'connecting'}
+          error={data.error}
+          onConnect={data.connect}
         />
-      )}
-      {route === 'wifi' && <WifiPage wifi={data.wifi} />}
-      {route === 'network' && (
-        <NetworkPage interfaces={data.interfaces} devices={data.devices} />
-      )}
-      {route === 'logs' && (
-        <LogsPage events={data.events} onRefresh={data.refreshNow} />
-      )}
-      {route === 'settings' && <SettingsPage data={data} />}
-    </Shell>
+      }
+    >
+      <Shell
+        route={route()}
+        onNavigate={navigate}
+        mode={data.mode}
+        username={data.username}
+        connectionState={data.connectionState}
+        board={data.board}
+        wan={data.wan}
+        clients={data.clients}
+        alertCount={alertCount()}
+        pollIntervalMs={data.pollIntervalMs}
+        isPollingPaused={data.isPollingPaused}
+        onPollIntervalChange={data.setPollIntervalMs}
+        onTogglePause={data.togglePollingPaused}
+        onSwitchMode={handleSwitchMode}
+        onLogout={() => void data.disconnect()}
+      >
+        <Show when={data.statusMessage}>
+          <div
+            class="banner banner-info"
+            role="status"
+            style={{ 'max-width': '1280px', margin: '0 auto 14px' }}
+          >
+            {data.statusMessage}
+          </div>
+        </Show>
+
+        <Show when={data.error}>
+          <div
+            class="banner banner-bad"
+            role="alert"
+            style={{ 'max-width': '1280px', margin: '0 auto 14px' }}
+          >
+            {data.error}
+          </div>
+        </Show>
+
+        <Switch>
+          <Match when={route() === 'dashboard'}>
+            <DashboardPage data={data} onNavigate={navigate} />
+          </Match>
+          <Match when={route() === 'topology'}>
+            <TopologyPage data={data} onNavigate={navigate} />
+          </Match>
+          <Match when={route() === 'devices'}>
+            <DevicesPage data={data} />
+          </Match>
+          <Match when={route() === 'clients'}>
+            <ClientsPage
+              clients={data.clients}
+              filter={clientFilter()}
+              onFilterChange={setClientFilter}
+            />
+          </Match>
+          <Match when={route() === 'wifi'}>
+            <WifiPage wifi={data.wifi} />
+          </Match>
+          <Match when={route() === 'network'}>
+            <NetworkPage interfaces={data.interfaces} devices={data.devices} />
+          </Match>
+          <Match when={route() === 'logs'}>
+            <LogsPage events={data.events} onRefresh={data.refreshNow} />
+          </Match>
+          <Match when={route() === 'settings'}>
+            <SettingsPage data={data} />
+          </Match>
+        </Switch>
+      </Shell>
+    </Show>
   );
 }
 

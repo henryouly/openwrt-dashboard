@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { createSignal, Show } from 'solid-js';
 import { ConnectParams } from '../hooks/useRouterData';
 import { UbusMode } from '../types/ubus';
 
@@ -10,48 +10,42 @@ interface LoginPageProps {
   onConnect: (params: ConnectParams) => Promise<void>;
 }
 
-export function LoginPage({
-  defaultEndpoint,
-  defaultUsername,
-  busy,
-  error,
-  onConnect,
-}: LoginPageProps) {
-  const [mode, setMode] = useState<UbusMode>('live');
-  const [endpoint, setEndpoint] = useState(defaultEndpoint || '/ubus');
-  const [username, setUsername] = useState(defaultUsername || 'root');
-  const [password, setPassword] = useState('');
+export function LoginPage(props: LoginPageProps) {
+  const [mode, setMode] = createSignal<UbusMode>('live');
+  const [endpoint, setEndpoint] = createSignal(props.defaultEndpoint || '/ubus');
+  const [username, setUsername] = createSignal(props.defaultUsername || 'root');
+  const [password, setPassword] = createSignal('');
 
-  const handleSubmit = async (event: FormEvent) => {
+  const handleSubmit = async (event: SubmitEvent) => {
     event.preventDefault();
-    await onConnect({
-      mode,
-      endpoint: endpoint.trim() || '/ubus',
-      username: username.trim() || 'root',
-      password,
+    await props.onConnect({
+      mode: mode(),
+      endpoint: endpoint().trim() || '/ubus',
+      username: username().trim() || 'root',
+      password: password(),
     });
   };
 
   return (
-    <div className="login-page">
-      <div className="login-box">
-        <div className="login-brand">
-          <div className="brand-badge large" aria-hidden="true">
+    <div class="login-page">
+      <div class="login-box">
+        <div class="login-brand">
+          <div class="brand-badge large" aria-hidden="true">
             N
           </div>
           <h1>Sign in to OpenWRT</h1>
-          <p className="muted-text">
+          <p class="muted-text">
             Manage your router directly over <code>/ubus</code>
           </p>
         </div>
 
-        <form className="login-card" onSubmit={(e) => void handleSubmit(e)}>
-          <div className="segmented" role="tablist" aria-label="Connection mode">
+        <form class="login-card" onSubmit={(e) => void handleSubmit(e)}>
+          <div class="segmented" role="tablist" aria-label="Connection mode">
             <button
               type="button"
               role="tab"
-              aria-selected={mode === 'live'}
-              className={`seg-btn ${mode === 'live' ? 'active' : ''}`}
+              aria-selected={mode() === 'live'}
+              class={`seg-btn ${mode() === 'live' ? 'active' : ''}`}
               onClick={() => setMode('live')}
             >
               Live Router
@@ -59,66 +53,66 @@ export function LoginPage({
             <button
               type="button"
               role="tab"
-              aria-selected={mode === 'mock'}
-              className={`seg-btn ${mode === 'mock' ? 'active' : ''}`}
+              aria-selected={mode() === 'mock'}
+              class={`seg-btn ${mode() === 'mock' ? 'active' : ''}`}
               onClick={() => setMode('mock')}
             >
               Mock Demo
             </button>
           </div>
 
-          {error && (
-            <div className="banner banner-bad" role="alert">
-              {error}
+          <Show when={props.error}>
+            <div class="banner banner-bad" role="alert">
+              {props.error}
             </div>
-          )}
+          </Show>
 
-          {mode === 'live' && (
-            <label className="field">
+          <Show when={mode() === 'live'}>
+            <label class="field">
               <span>ubus Endpoint</span>
               <input
-                className="input"
+                class="input"
                 type="text"
-                value={endpoint}
-                onChange={(e) => setEndpoint(e.target.value)}
+                value={endpoint()}
+                onInput={(e) => setEndpoint(e.currentTarget.value)}
                 placeholder="/ubus"
                 required
               />
             </label>
-          )}
+          </Show>
 
-          <label className="field">
+          <label class="field">
             <span>Username</span>
             <input
-              className="input"
+              class="input"
               type="text"
-              autoComplete="username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              autocomplete="username"
+              value={username()}
+              onInput={(e) => setUsername(e.currentTarget.value)}
               required
             />
           </label>
 
-          <label className="field">
+          <label class="field">
             <span>Password</span>
             <input
-              className="input"
+              class="input"
               type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === 'mock' ? 'Optional in mock mode' : ''}
+              autocomplete="current-password"
+              value={password()}
+              onInput={(e) => setPassword(e.currentTarget.value)}
+              placeholder={mode() === 'mock' ? 'Optional in mock mode' : ''}
             />
           </label>
 
           <button
             type="submit"
-            className="btn btn-primary btn-full"
-            disabled={busy}
+            class="btn btn-primary btn-full"
+            disabled={props.busy}
           >
-            {busy
+            {props.busy
               ? 'Signing in…'
-              : mode === 'mock'
+              : mode() === 'mock'
                 ? 'Open Simulated Router'
                 : 'Sign In'}
           </button>
